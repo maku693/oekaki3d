@@ -19,7 +19,7 @@
     "@types/node": "^22.20.7",
     "@types/three": "0.187.0",
     "esbuild": "0.28.2",
-    "playwright": "1.65.1",
+    "playwright": "1.63.0",
     "typescript": "5.9"
   },
   "dependencies": {
