@@ -148,6 +148,18 @@
       <summary>詳細と操作方法</summary>
       <p class="note" id="modeNote"></p>
       <div id="stats"></div>
+      <div class="group">
+        <span class="label">キャンバス（切り替えると初期化）</span>
+        <div class="seg" role="group" aria-label="キャンバスの大きさ">
+          <button id="size128" aria-pressed="true">128³</button>
+          <button id="size256" aria-pressed="false">256³</button>
+        </div>
+      </div>
+      <div class="seg">
+        <button id="perf">性能を計測（約 40 秒）</button>
+        <button id="perfCopy" hidden>結果をコピー</button>
+      </div>
+      <div id="perfOut" class="bench"></div>
       <div class="seg">
         <button id="bench">巻き戻しを計測（方式 B、約 30 秒）</button>
         <button id="benchCopy" hidden>結果をコピー</button>

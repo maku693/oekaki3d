@@ -6,15 +6,17 @@ import { mirrorStamps } from "../core/mirror.ts";
 import { inverseOf, parseOp, type Op, type Sign, type Tool } from "../core/op.ts";
 import { brickSampler, fieldOptionsFor, ISO, type Sampler, type SyncMode } from "../sculpt/display.ts";
 import { UndoHistory } from "../sculpt/history.ts";
+import { seedStroke, type CanvasHalf } from "../sculpt/seed.ts";
+import { formatPerf, summarize, type FrameSample, type PerfRow } from "./perf.ts";
 import { affectedBricks, meshBrick } from "../sculpt/mesher.ts";
 import { pick, type Hit } from "../sculpt/pick.ts";
 import { BENCH_CASES, benchRollback, formatBench, type BenchResult } from "../sim/bench.ts";
 
-// The sculptable canvas is a fixed cube of voxels [-64, 64) for M1.
-const CANVAS_HALF = 64;
-const PICK_MIN = -CANVAS_HALF;
-const PICK_MAX = CANVAS_HALF - 1;
-const SEED_RADIUS = 40; // voxels; the surface ends up at about 0.71x this
+// The sculptable canvas is a cube of voxels [-half, half): 128^3 by
+// default, 256^3 to check performance at that size.
+let canvasHalf: CanvasHalf = 64;
+let PICK_MIN = -canvasHalf;
+let PICK_MAX = canvasHalf - 1;
 /** A stroke this young is taken back when a second finger lands (pinch). */
 const PINCH_GRACE_MS = 300;
 
@@ -34,10 +36,11 @@ const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
 keyLight.position.set(60, 80, 100);
 camera.add(keyLight);
 
-scene.add(new THREE.Box3Helper(
+let canvasBox = new THREE.Box3Helper(
   new THREE.Box3(new THREE.Vector3(PICK_MIN, PICK_MIN, PICK_MIN), new THREE.Vector3(PICK_MAX, PICK_MAX, PICK_MAX)),
   0x3a3f47,
-));
+);
+scene.add(canvasBox);
 
 const clay = new THREE.MeshStandardMaterial({ color: 0xc8b6a2, roughness: 0.75, metalness: 0 });
 const cursor = new THREE.Mesh(
@@ -73,7 +76,8 @@ function orbit(dx: number, dy: number): void {
 }
 
 function zoom(factor: number): void {
-  view.distance = Math.max(30, Math.min(600, view.distance * factor));
+  const k = canvasHalf / 64;
+  view.distance = Math.max(30 * k, Math.min(600 * k, view.distance * factor));
 }
 
 function pan(dx: number, dy: number): void {
@@ -135,6 +139,8 @@ const meshes = new Map<number, THREE.Mesh>();
 const dirty = new Map<number, [number, number, number]>();
 
 const stats = { opsApplied: 0, frames: 0, lastReport: performance.now(), maxApplyMs: 0, maxMeshMs: 0 };
+/** Apply and mesh time spent in the current frame (for the performance run). */
+const frameCost = { apply: 0, mesh: 0 };
 
 /** Alt flips add and carve; smoothing has no opposite. */
 function sign(): Sign {
@@ -166,7 +172,9 @@ function applyOp(op: Op, record?: DeltaRecord): void {
   }
   const t0 = performance.now();
   field.applyOp(op, record);
-  stats.maxApplyMs = Math.max(stats.maxApplyMs, performance.now() - t0);
+  const applied = performance.now() - t0;
+  stats.maxApplyMs = Math.max(stats.maxApplyMs, applied);
+  frameCost.apply += applied;
   stats.opsApplied++;
   markDirty(b);
 }
@@ -210,7 +218,9 @@ function remesh(): void {
     meshes.set(key, mesh);
   }
   dirty.clear();
-  stats.maxMeshMs = Math.max(stats.maxMeshMs, performance.now() - t0);
+  const meshed = performance.now() - t0;
+  stats.maxMeshMs = Math.max(stats.maxMeshMs, meshed);
+  frameCost.mesh += meshed;
 }
 
 function reset(): void {
@@ -224,7 +234,25 @@ function reset(): void {
   meshes.clear();
   dirty.clear();
   field = new Field(fieldOptionsFor(mode));
-  applyOp(newOp({ tool: "draw", sign: 1, strength: 1024, radius: SEED_RADIUS * SUB, stamps: [0, 0, 0] }));
+  applyOp(newOp({ tool: "draw", sign: 1, strength: 1024, ...seedStroke(canvasHalf) }));
+}
+
+function setCanvas(half: CanvasHalf): void {
+  canvasHalf = half;
+  PICK_MIN = -half;
+  PICK_MAX = half - 1;
+  scene.remove(canvasBox);
+  canvasBox.dispose();
+  canvasBox = new THREE.Box3Helper(
+    new THREE.Box3(new THREE.Vector3(PICK_MIN, PICK_MIN, PICK_MIN), new THREE.Vector3(PICK_MAX, PICK_MAX, PICK_MAX)),
+    0x3a3f47,
+  );
+  scene.add(canvasBox);
+  view.target.set(0, 0, 0);
+  view.distance = 160 * (half / 64);
+  $("size128").setAttribute("aria-pressed", String(half === 64));
+  $("size256").setAttribute("aria-pressed", String(half === 128));
+  reset();
 }
 
 function undo(): void {
@@ -281,6 +309,11 @@ function flushStroke(): void {
   stroke.pending = [];
   stroke.ops.push(op);
   applyOp(op, stroke.record ?? undefined);
+}
+
+function startStroke(pointerId: number, hit: Hit): void {
+  stroke = { pointerId, startedAt: performance.now(), ops: [], record: mode === "B" ? new Map() : null, pending: [], last: null };
+  addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
 }
 
 function endStroke(): void {
@@ -366,8 +399,7 @@ canvas.addEventListener("pointerdown", (e) => {
   const hit = pickWith(liveSampler(), ray);
   if (hit === null) { gesture = "orbit"; return; }
   gesture = "sculpt";
-  stroke = { pointerId: e.pointerId, startedAt: performance.now(), ops: [], record: mode === "B" ? new Map() : null, pending: [], last: null };
-  addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
+  startStroke(e.pointerId, hit);
   updateCursor(hit, ray);
 });
 
@@ -536,6 +568,10 @@ $("smooth").addEventListener("click", () => setBrush("smooth"));
 $("mirror").addEventListener("click", () => setMirror(!mirror));
 $("bench").addEventListener("click", () => void runBench());
 $("benchCopy").addEventListener("click", () => void copyBench());
+$("perf").addEventListener("click", () => void startPerf());
+$("perfCopy").addEventListener("click", () => void copyPerf());
+$("size128").addEventListener("click", () => setCanvas(64));
+$("size256").addEventListener("click", () => setCanvas(128));
 $("undo").addEventListener("click", undo);
 $("reset").addEventListener("click", reset);
 $<HTMLInputElement>("radius").addEventListener("input", (e) => setRadius(Number((e.target as HTMLInputElement).value)));
@@ -571,14 +607,152 @@ function reportStats(now: number): void {
   stats.lastReport = now;
 }
 
+let perfDriver: ((now: number) => void) | null = null;
+let perfSamples: FrameSample[] | null = null;
+let lastFrameAt = 0;
+
 function frame(now: number): void {
+  const t0 = performance.now();
+  frameCost.apply = 0;
+  frameCost.mesh = 0;
+  perfDriver?.(now);
   flushStroke();
   remesh();
   placeCamera();
   renderer.render(scene, camera);
+  perfSamples?.push({ interval: now - lastFrameAt, work: performance.now() - t0, apply: frameCost.apply, mesh: frameCost.mesh });
+  lastFrameAt = now;
   stats.frames++;
   reportStats(now);
   requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- performance run
+
+const nextFrame = (): Promise<number> => new Promise((r) => requestAnimationFrame(r));
+const triangleCount = (): number => {
+  let t = 0;
+  for (const m of meshes.values()) t += (m.geometry.index?.count ?? 0) / 3;
+  return t;
+};
+
+interface PerfScene {
+  name: string; // padded to 16 columns (kana count as two)
+  brush: Brush | null; // null: no stroke, the camera orbits
+  radius: number;
+}
+
+const PERF_SCENES: PerfScene[] = [
+  { name: "回転のみ        ", brush: null, radius: 8 },
+  { name: "盛る 半径8      ", brush: "add", radius: 8 },
+  { name: "なめらか 半径8  ", brush: "smooth", radius: 8 },
+  { name: "盛る 半径16     ", brush: "add", radius: 16 },
+  { name: "なめらか 半径16 ", brush: "smooth", radius: 16 },
+  { name: "盛る 半径32     ", brush: "add", radius: 32 },
+];
+
+/** Stroke speed in voxels per second, the same on both canvases. */
+const PERF_SPEED = 120;
+
+/**
+ * Runs each scene on 128^3 and 256^3 in mode B and records every frame.
+ * Strokes sweep back and forth across the front of the ball at a fixed
+ * speed, picking the surface each frame like a finger would.
+ */
+async function runPerf(seconds: number): Promise<{ rows: PerfRow[]; firstMesh: Array<{ edge: number; ms: number; triangles: number }> }> {
+  const saved = { mode, canvasHalf, brush, radius, mirror, view: { ...view, target: view.target.clone() } };
+  const rows: PerfRow[] = [];
+  const firstMesh: Array<{ edge: number; ms: number; triangles: number }> = [];
+  setMirror(false);
+  if (mode !== "B") setMode("B");
+  try {
+    for (const half of [64, 128] as const) {
+      const edge = half * 2;
+      setCanvas(half);
+      const t0 = performance.now();
+      remesh();
+      firstMesh.push({ edge, ms: performance.now() - t0, triangles: triangleCount() });
+      for (const sc of PERF_SCENES) {
+        reset();
+        remesh();
+        setRadius(sc.radius);
+        if (sc.brush !== null) setBrush(sc.brush);
+        view.theta = 0;
+        view.phi = Math.PI / 2;
+        const surface = half * 0.44;
+        await nextFrame();
+        await nextFrame();
+        const start = performance.now();
+        perfSamples = [];
+        perfDriver = (now) => {
+          const t = (now - start) / 1000;
+          if (sc.brush === null) {
+            view.theta = t * 0.8;
+            return;
+          }
+          // Back and forth over +-50 degrees of the front, constant speed.
+          const span = (100 * Math.PI) / 180;
+          const s = ((PERF_SPEED * t) / surface) % (2 * span);
+          const a = (s < span ? s : 2 * span - s) - span / 2;
+          const dir = new THREE.Vector3(Math.sin(a), 0.15, Math.cos(a)).normalize();
+          const ray = new THREE.Ray(dir.clone().multiplyScalar(half * 1.5), dir.clone().negate());
+          const hit = pickWith(stroke === null ? liveSampler() : strokeSampler(), ray);
+          if (hit === null) return;
+          if (stroke === null) startStroke(-1, hit);
+          else addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
+        };
+        while (performance.now() - start < seconds * 1000) await nextFrame();
+        perfDriver = null;
+        endStroke();
+        const samples = perfSamples;
+        perfSamples = null;
+        rows.push(summarize(edge, sc.name, samples, triangleCount(), field.bricks.size));
+      }
+    }
+  } finally {
+    perfDriver = null;
+    perfSamples = null;
+    if (saved.canvasHalf !== canvasHalf) setCanvas(saved.canvasHalf);
+    if (saved.mode !== mode) setMode(saved.mode);
+    else reset();
+    setBrush(saved.brush);
+    setRadius(saved.radius);
+    setMirror(saved.mirror);
+    Object.assign(view, saved.view);
+  }
+  return { rows, firstMesh };
+}
+
+let perfRunning = false;
+let perfReport = "";
+
+async function startPerf(): Promise<void> {
+  if (perfRunning || benchRunning) return;
+  perfRunning = true;
+  const out = $("perfOut");
+  const button = $<HTMLButtonElement>("perf");
+  button.disabled = true;
+  $("perfCopy").hidden = true;
+  out.textContent = "計測中…（約 40 秒。触らずに待ってください）";
+  try {
+    const { rows, firstMesh } = await runPerf(3);
+    const table = formatPerf(rows, firstMesh);
+    perfReport = `${table}\n\n画面: ${window.innerWidth}×${window.innerHeight} CSS px、devicePixelRatio ${window.devicePixelRatio}（描画は最大 2 倍）\n端末: ${navigator.userAgent}\n計測: ${new Date().toISOString()}`;
+    out.textContent = `${table}\n\n方式 B。場面ごとに 3 秒。処理＝1 フレーム内の適用・メッシュ化・描画命令の合計（GPU の描画時間は fps に表れる）。ストロークは毎秒 ${PERF_SPEED} ボクセルで往復。`;
+    $("perfCopy").hidden = false;
+  } catch (e) {
+    out.textContent = `計測に失敗: ${String(e)}`;
+  } finally {
+    button.disabled = false;
+    perfRunning = false;
+  }
+}
+
+async function copyPerf(): Promise<void> {
+  const button = $<HTMLButtonElement>("perfCopy");
+  const ok = await copyText(perfReport);
+  button.textContent = ok ? "コピーしました" : "コピーできませんでした（結果を長押しで選択）";
+  setTimeout(() => { button.textContent = "結果をコピー"; }, 2000);
 }
 
 // Hook for automated checks (scripts/app-check.ts).
@@ -593,13 +767,17 @@ Object.assign(window, {
     setMode,
     /** Whether the field is mirror-symmetric across x = 0 within the canvas. */
     symmetric: () => {
-      for (let z = -CANVAS_HALF; z < CANVAS_HALF; z++)
-        for (let y = -CANVAS_HALF; y < CANVAS_HALF; y++)
-          for (let x = 1; x < CANVAS_HALF; x++) if (field.get(x, y, z) !== field.get(-x, y, z)) return false;
+      for (let z = -canvasHalf; z < canvasHalf; z++)
+        for (let y = -canvasHalf; y < canvasHalf; y++)
+          for (let x = 1; x < canvasHalf; x++) if (field.get(x, y, z) !== field.get(-x, y, z)) return false;
       return true;
     },
     setBrush,
     setMirror,
+    setCanvas,
+    triangles: triangleCount,
+    /** Short performance run for automated checks. */
+    runPerf: (seconds: number) => runPerf(seconds).then((r) => formatPerf(r.rows, r.firstMesh)),
   },
 });
 

@@ -144,3 +144,22 @@ test("affectedBricks covers every brick whose mesh reads a changed voxel", () =>
         }
   }
 });
+
+test("the 256^3 seed ball is round and twice the size of the 128^3 one", async () => {
+  const { seedStroke } = await import("../src/sculpt/seed.ts");
+  const surface = (half: 64 | 128) => {
+    const f = new Field(fieldOptionsFor("B"));
+    f.applyOp(parseOp({ tool: "draw", id: "seed", author: "t", sign: 1, strength: 1024, ...seedStroke(half) }));
+    // Distance to the surface along several directions, to a quarter voxel.
+    return [[1, 0, 0], [0, -1, 0], [1, 1, 0], [-1, 1, 1], [2, 1, -3]].map(([x, y, z]) => {
+      const l = Math.hypot(x, y, z);
+      let t = 0;
+      while (f.get(Math.round((x / l) * t), Math.round((y / l) * t), Math.round((z / l) * t)) > ISO) t += 0.25;
+      return t;
+    });
+  };
+  const small = surface(64), big = surface(128);
+  const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+  assert.ok(Math.max(...big) - Math.min(...big) <= 1.5, `256^3 radii ${big}`);
+  assert.ok(Math.abs(mean(big) - 2 * mean(small)) <= 1.5, `${mean(big)} vs 2 x ${mean(small)}`);
+});

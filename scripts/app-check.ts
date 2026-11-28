@@ -130,6 +130,35 @@ try {
     await frames(3);
   }
 
+  // 256^3 canvas: the seed ball is twice as wide, so about 4x the triangles.
+  await page.evaluate("__oekaki.setMode('B'); __oekaki.setCanvas(64)");
+  await frames(3);
+  const tri128 = await page.evaluate<number>("__oekaki.triangles()");
+  await page.evaluate("__oekaki.setCanvas(128)");
+  await frames(3);
+  const tri256 = await page.evaluate<number>("__oekaki.triangles()");
+  check(tri256 > 3.5 * tri128 && tri256 < 4.5 * tri128, `256^3: seed has about 4x the triangles of 128^3 (${tri128} -> ${tri256})`);
+  await shot("canvas-256");
+  await page.mouse.move(520, 360);
+  await page.mouse.down();
+  await page.mouse.move(600, 330, { steps: 12 });
+  await frames(2);
+  await page.mouse.up();
+  await frames(3);
+  check((await state()).history === 1, "256^3: a drag sculpts");
+  await page.evaluate("__oekaki.setCanvas(64)");
+  await frames(3);
+
+  // Short performance run: every scene reports on both canvases and the
+  // previous state comes back.
+  const perf = await page.evaluate<string>("__oekaki.runPerf(0.4)");
+  const perfRows = perf.split("\n").filter((l) => /^\s*(128|256)\s/.test(l));
+  check(perfRows.length === 12 && /128³ 最初/.test(perf) && /256³ 最初/.test(perf), `perf: 6 scenes x 2 canvases reported (${perfRows.length})`);
+  check(perfRows.every((l) => Number(l.trim().split(/\s+/)[3]) > 0 || Number(l.trim().split(/\s+/)[4]) > 0), "perf: every scene measured frames");
+  console.log(perf);
+  await frames(3);
+  check(await page.evaluate<number>("__oekaki.triangles()") === tri128, "perf: canvas and model restored afterwards");
+
   // The on-device rollback benchmark runs to completion.
   await page.evaluate("document.getElementById('more').open = true; document.getElementById('bench').click()");
   await page.waitForFunction("document.getElementById('benchOut').textContent.includes('巻き戻し＝')", undefined, { timeout: 180_000 });
