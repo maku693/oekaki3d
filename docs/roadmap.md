@@ -28,7 +28,7 @@
 - [x] ゴールデンハッシュで意図しない変更を検出
 - [x] Node と Chromium（V8）で全ハッシュが一致
 - [x] WebKit（JavaScriptCore）で全ハッシュが一致：V8 以外のエンジンでの初の確認
-- [x] Firefox 161（SpiderMonkey）で全ハッシュが一致：Playwright の Firefox は手元で起動しなかったため、`node scripts/serve.ts` で配信して通常の Firefox で確認した
+- [x] Firefox 161（SpiderMonkey）で全ハッシュが一致：Playwright の Firefox は手元で起動しなかったため、`node scripts/serve.ts` で配信して通常の Firefox で確認した。Playwright を 1.65.1 に上げた後は、`npm run check:browser` でも Firefox 159 で一致
 
 確認待ちの操作を抱えたままの再接続は、ネットワーク層を作る M2 に移した。
 
@@ -78,6 +78,7 @@ WebSocket のリレー、他人のカーソル表示、手元での先行適用�
 | M1 の描画は Surface Nets によるメッシュ抽出 | この場は距離場ではないため、レイマーチングでは空間を安全に読み飛ばせず、細かい刻みで全体を調べることになる。メッシュ抽出なら手間は表面の量に比例し、変更のあったブリックだけ作り直せる |
 | 表面は「値が ISO を超えた所」とし、空の空間は 0 | 強いストロークほど外へ大きく育ち、重ねると盛り上がる。強さが大きさに効く |
 | 方式 B の Undo は、ストロークが実際に変えた量を引く | 逆向きの操作を当てると、上限・下限で止まった分だけずれる。同時編集では「自分のストロークが実際に与えた変化だけを取り消す」意味になり、他の人の編集は残る。記録は変わったボクセルだけを詰めて持ち（標準ブラシで 1 件約 0.06 MB）、履歴は 100 件かつ合計 64 MB までとした。超えたら古いものから捨てる |
+| Playwright は 1.65.1 以上を使う | 1.63.0 の Firefox 155 は、macOS 27 が保護する `~/Library/Application Support/Firefox` を読みに行き、`Could not find profile folder.` で起動しない。Firefox 158 で修正済み（microsoft/playwright#42768） |
 | 方式 A と B の選択は M1 の比較で決める | 方式 A は同時に盛ると削りにくくなる。方式 B は Undo が正確でなくなり、ユーザー単位の打ち消しもできなくなる。代わりに、加算でない操作（スムージングなど）を入れられるようになる |
 
 ## 未決事項
