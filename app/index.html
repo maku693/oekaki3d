@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>oekaki3d M1</title>
+  <style>
+    :root { color-scheme: dark; --panel: rgba(24, 26, 30, 0.88); --line: #3a3f47; --ink: #e8eaed; --quiet: #9aa0a6; --accent: #8ab4f8; }
+    html, body { margin: 0; height: 100%; background: #202226; color: var(--ink); font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
+    #view { position: fixed; inset: 0; touch-action: none; }
+    #panel { position: fixed; top: 12px; left: 12px; width: 236px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+    #panel h1 { font-size: 14px; margin: 0 0 8px; }
+    fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 10px; padding: 6px 8px 8px; }
+    legend { color: var(--quiet); padding: 0 4px; }
+    label { display: block; }
+    .row { display: flex; gap: 6px; }
+    .row button { flex: 1; }
+    button { background: #2d3139; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; }
+    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    input[type=range] { width: 100%; }
+    #stats { font: 12px/1.6 ui-monospace, monospace; color: var(--quiet); white-space: pre; }
+    .help { color: var(--quiet); font-size: 12px; margin-top: 8px; }
+    .modeNote { color: var(--quiet); font-size: 12px; margin-top: 4px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/node_modules/three/build/three.module.js",
+        "three/addons/": "/node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <h1>oekaki3d M1 試作</h1>
+    <fieldset>
+      <legend>同期方式（切り替えるとリセット）</legend>
+      <div class="row">
+        <button id="modeA" aria-pressed="true">A：純粋な加算</button>
+        <button id="modeB" aria-pressed="false">B：範囲制限</button>
+      </div>
+      <div class="modeNote" id="modeNote"></div>
+    </fieldset>
+    <fieldset>
+      <legend>ブラシ</legend>
+      <div class="row">
+        <button id="add" aria-pressed="true">盛る</button>
+        <button id="carve" aria-pressed="false">削る</button>
+      </div>
+      <label>半径 <span id="radiusOut"></span>
+        <input id="radius" type="range" min="2" max="32" value="8"></label>
+      <label>強さ <span id="strengthOut"></span>
+        <input id="strength" type="range" min="32" max="1024" value="384"></label>
+    </fieldset>
+    <div class="row" style="margin-bottom: 10px">
+      <button id="undo">元に戻す</button>
+      <button id="reset">リセット</button>
+    </div>
+    <div id="stats"></div>
+    <div class="help">
+      左ドラッグ（表面上）：スカルプト<br>
+      左ドラッグ（空中）・右ドラッグ：回転<br>
+      ホイール：ズーム／Alt 押しながら：盛る・削るを反転<br>
+      ⌘Z / Ctrl+Z：元に戻す／[ ]：半径
+    </div>
+  </div>
+  <script type="module" src="/src/app/main.ts"></script>
+</body>
+</html>

@@ -37,7 +37,7 @@ try {
     }
     try {
       const page = await browser.newPage();
-      await page.goto(url);
+      await page.goto(`${url}browser/index.html`);
       await page.waitForFunction("window.__M0 !== undefined", undefined, { timeout: 120_000 });
       const out = await page.evaluate<{ ok: boolean; result?: unknown; error?: string }>("window.__M0");
       ran++;

@@ -20,6 +20,31 @@ function buildFalloff(): Int32Array {
 
 export type VoxelVisitor = (x: number, y: number, z: number, delta: number) => void;
 
+/** Inclusive voxel bounding box. */
+export interface VoxelBounds {
+  x0: number; y0: number; z0: number;
+  x1: number; y1: number; z1: number;
+}
+
+/** Voxel bounding box of everything `op` can touch, or null if nothing. */
+export function opBounds(op: Op): VoxelBounds | null {
+  const r = op.radius;
+  const s = op.stamps;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity;
+  let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < s.length; i += 3) {
+    x0 = Math.min(x0, -Math.floor((r - s[i]) / SUB));
+    y0 = Math.min(y0, -Math.floor((r - s[i + 1]) / SUB));
+    z0 = Math.min(z0, -Math.floor((r - s[i + 2]) / SUB));
+    x1 = Math.max(x1, Math.floor((s[i] + r) / SUB));
+    y1 = Math.max(y1, Math.floor((s[i + 1] + r) / SUB));
+    z1 = Math.max(z1, Math.floor((s[i + 2] + r) / SUB));
+  }
+  x0 = Math.max(x0, -WORLD_HALF); y0 = Math.max(y0, -WORLD_HALF); z0 = Math.max(z0, -WORLD_HALF);
+  x1 = Math.min(x1, WORLD_HALF - 1); y1 = Math.min(y1, WORLD_HALF - 1); z1 = Math.min(z1, WORLD_HALF - 1);
+  return x0 > x1 || y0 > y1 || z0 > z1 ? null : { x0, y0, z0, x1, y1, z1 };
+}
+
 /**
  * Calls `visit` for every voxel an op touches, with its integer delta.
  *

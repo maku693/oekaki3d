@@ -3,18 +3,24 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "3D collaborative sculpting board (M0: convergence verification)",
+  "description": "3D collaborative sculpting board",
   "scripts": {
+    "dev": "node scripts/serve.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p .",
-    "check:browser": "node scripts/browser-check.ts"
+    "check:browser": "node scripts/browser-check.ts",
+    "check:app": "node scripts/app-check.ts"
   },
   "engines": {
     "node": ">=22.18"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/three": "0.187.0",
     "playwright": "1.63.0",
     "typescript": "5.9"
+  },
+  "dependencies": {
+    "three": "0.187.0"
   }
 }

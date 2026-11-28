@@ -24,7 +24,7 @@ test("negative control: clamping on write makes the same scenario diverge", () =
   // order dependence and the tests above prove nothing.
   let diverged = 0;
   for (const seed of SUITE_SEEDS) {
-    const r = runPermutation(seed, { ...DEFAULT_PERMUTATION, field: { clampOnWrite: 300_000 } });
+    const r = runPermutation(seed, { ...DEFAULT_PERMUTATION, field: { clampOnWrite: { min: -300_000, max: 300_000 } } });
     if (!r.converged) diverged++;
   }
   assert.equal(diverged, SUITE_SEEDS.length);

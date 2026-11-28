@@ -17,7 +17,7 @@ const TYPES: Record<string, string> = {
 export function startServer(port = 0): Promise<{ server: Server; url: string }> {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
-    const rel = path === "/" ? "browser/index.html" : normalize(path).replace(/^[/\\]+/, "");
+    const rel = path === "/" ? "app/index.html" : normalize(path).replace(/^[/\\]+/, "");
     const file = join(ROOT, rel);
     const type = TYPES[extname(file)];
     if (!file.startsWith(ROOT + sep) || type === undefined) {

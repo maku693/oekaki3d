@@ -1,6 +1,6 @@
 # oekaki3d
 
-ブラウザで複数人が同時に粘土をこねる「3D お絵かき掲示板」。現在は **M0：収束検証** の段階で、描画も UI もまだない。
+ブラウザで複数人が同時に粘土をこねる「3D お絵かき掲示板」。現在は **M1：一人でスカルプト** の段階。一人で盛る・削るができる試作があり、同期方式 A と B を切り替えて触り比べられる。同時編集はまだない。
 
 マイルストーン、進捗、これまでの判断は [docs/roadmap.md](docs/roadmap.md) を参照。
 
@@ -29,12 +29,14 @@
 Node 22.18 以上（TypeScript を型除去でそのまま実行する）。
 
 ```sh
-npm install           # typescript と playwright（開発用のみ）
+npm install           # three.js と、開発用の typescript・playwright
+npm run dev           # http://127.0.0.1:5173/ でスカルプトの試作を開く
 npm test              # 収束テスト一式
 npm run typecheck
 
 npx playwright install chromium firefox webkit  # 初回のみ
 npm run check:browser # Node と 3 種のブラウザでハッシュを比較
+npm run check:app     # Chromium で試作を操作して、スカルプトと Undo を確認
 ```
 
 `check:browser` は、起動できないブラウザを理由付きでスキップする。1 つも起動できなければ失敗になる。
@@ -43,8 +45,11 @@ npm run check:browser # Node と 3 種のブラウザでハッシュを比較
 
 ```
 src/core/   コア（操作形式、ブラシ、疎ボクセル場、レプリカ）
+src/sculpt/ 表示値への変換、Surface Nets によるメッシュ化、ピッキング（描画ライブラリに依存しない）
+src/app/    スカルプト試作の画面（three.js）
+app/        試作のページ
 src/sim/    検証用シミュレーション（乱数、ストローク生成、シナリオ）
 test/       node:test のテスト
 scripts/    型を除去して配信する開発サーバー、ブラウザ照合スクリプト
-browser/    ブラウザでスイートを実行するページ
+browser/    ブラウザで M0 のスイートを実行するページ
 ```

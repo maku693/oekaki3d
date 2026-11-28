@@ -23,13 +23,18 @@ function isZero(b: Int32Array): boolean {
   return true;
 }
 
+export interface WriteClamp {
+  readonly min: number;
+  readonly max: number;
+}
+
 export interface FieldOptions {
   /**
-   * NEGATIVE CONTROL ONLY. Clamps each voxel on write, which makes the result
-   * depend on application order. Used to prove the convergence tests can
-   * detect order dependence.
+   * Clamps each voxel on write. This makes the result depend on application
+   * order, so it is only valid when every replica applies ops in the same
+   * order (sync mode B), or as a negative control in tests.
    */
-  clampOnWrite?: number;
+  clampOnWrite?: WriteClamp;
 }
 
 /**
@@ -40,7 +45,7 @@ export interface FieldOptions {
  */
 export class Field {
   readonly bricks = new Map<number, Int32Array>();
-  readonly clampOnWrite: number | undefined;
+  readonly clampOnWrite: WriteClamp | undefined;
 
   constructor(options: FieldOptions = {}) {
     this.clampOnWrite = options.clampOnWrite;
@@ -56,7 +61,7 @@ export class Field {
     const i = localIndex(x, y, z);
     const c = this.clampOnWrite;
     // Int32Array stores wrap modulo 2^32.
-    b[i] = c === undefined ? b[i] + delta : Math.max(-c, Math.min(c, b[i] + delta));
+    b[i] = c === undefined ? b[i] + delta : Math.max(c.min, Math.min(c.max, b[i] + delta));
   }
 
   get(x: number, y: number, z: number): number {
