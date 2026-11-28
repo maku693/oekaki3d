@@ -1,0 +1,19 @@
+{
+  "name": "oekaki3d",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "3D collaborative sculpting board (M0: convergence verification)",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p .",
+    "check:browser": "node scripts/browser-check.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9"
+  }
+}

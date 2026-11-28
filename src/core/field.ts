@@ -1,0 +1,135 @@
+import {
+  BRICK_HALF,
+  BRICK_MASK,
+  BRICK_SHIFT,
+  BRICK_VOLUME,
+} from "./constants.ts";
+import { forEachVoxel } from "./brush.ts";
+import type { Op } from "./op.ts";
+
+const BRICK_SPAN = 2 * BRICK_HALF;
+const SNAPSHOT_MAGIC = 0x31564b4f; // "OKV1" little-endian
+
+export function brickKey(bx: number, by: number, bz: number): number {
+  return ((bx + BRICK_HALF) * BRICK_SPAN + (by + BRICK_HALF)) * BRICK_SPAN + (bz + BRICK_HALF);
+}
+
+function localIndex(x: number, y: number, z: number): number {
+  return ((z & BRICK_MASK) << (2 * BRICK_SHIFT)) | ((y & BRICK_MASK) << BRICK_SHIFT) | (x & BRICK_MASK);
+}
+
+function isZero(b: Int32Array): boolean {
+  for (let i = 0; i < b.length; i++) if (b[i] !== 0) return false;
+  return true;
+}
+
+export interface FieldOptions {
+  /**
+   * NEGATIVE CONTROL ONLY. Clamps each voxel on write, which makes the result
+   * depend on application order. Used to prove the convergence tests can
+   * detect order dependence.
+   */
+  clampOnWrite?: number;
+}
+
+/**
+ * Sparse voxel field of int32 accumulators, allocated in 16^3 bricks on
+ * first touch. Values are never clamped on write: wrap-around int32
+ * addition stays commutative and associative, so any order converges.
+ * Clamping belongs at display time.
+ */
+export class Field {
+  readonly bricks = new Map<number, Int32Array>();
+  readonly clampOnWrite: number | undefined;
+
+  constructor(options: FieldOptions = {}) {
+    this.clampOnWrite = options.clampOnWrite;
+  }
+
+  add(x: number, y: number, z: number, delta: number): void {
+    const key = brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT);
+    let b = this.bricks.get(key);
+    if (b === undefined) {
+      b = new Int32Array(BRICK_VOLUME);
+      this.bricks.set(key, b);
+    }
+    const i = localIndex(x, y, z);
+    const c = this.clampOnWrite;
+    // Int32Array stores wrap modulo 2^32.
+    b[i] = c === undefined ? b[i] + delta : Math.max(-c, Math.min(c, b[i] + delta));
+  }
+
+  get(x: number, y: number, z: number): number {
+    const b = this.bricks.get(brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT));
+    return b === undefined ? 0 : b[localIndex(x, y, z)];
+  }
+
+  applyOp(op: Op): void {
+    forEachVoxel(op, (x, y, z, d) => this.add(x, y, z, d));
+  }
+
+  /** Bricks holding any non-zero voxel, sorted by key. An all-zero brick
+   *  and a missing brick are the same state. */
+  canonicalBricks(): Array<[number, Int32Array]> {
+    const out: Array<[number, Int32Array]> = [];
+    for (const entry of this.bricks) if (!isZero(entry[1])) out.push(entry);
+    out.sort((a, b) => a[0] - b[0]);
+    return out;
+  }
+
+  /** 64-bit content hash over the canonical state (two 32-bit lanes). */
+  hash(): string {
+    const bricks = this.canonicalBricks();
+    let h1 = 0x811c9dc5 | 0;
+    let h2 = 0x9747b28c | 0;
+    const mix = (w: number): void => {
+      h1 = Math.imul(h1 ^ w, 0x01000193);
+      h2 = Math.imul(h2 ^ w, 0x5bd1e995);
+      h2 ^= h2 >>> 13;
+    };
+    mix(bricks.length);
+    for (const [key, b] of bricks) {
+      mix(key);
+      for (let i = 0; i < b.length; i++) mix(b[i]);
+    }
+    const hex = (h: number): string => (h >>> 0).toString(16).padStart(8, "0");
+    return hex(h1) + hex(h2);
+  }
+
+  /** Little-endian binary snapshot of the canonical state. */
+  serialize(): Uint8Array {
+    const bricks = this.canonicalBricks();
+    const bytes = new Uint8Array(8 + bricks.length * (4 + BRICK_VOLUME * 4));
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, SNAPSHOT_MAGIC, true);
+    view.setUint32(4, bricks.length, true);
+    let p = 8;
+    for (const [key, b] of bricks) {
+      view.setUint32(p, key, true);
+      p += 4;
+      for (let i = 0; i < BRICK_VOLUME; i++, p += 4) view.setInt32(p, b[i], true);
+    }
+    return bytes;
+  }
+
+  static deserialize(bytes: Uint8Array, options: FieldOptions = {}): Field {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.byteLength < 8 || view.getUint32(0, true) !== SNAPSHOT_MAGIC) {
+      throw new Error("not a field snapshot");
+    }
+    const count = view.getUint32(4, true);
+    if (bytes.byteLength !== 8 + count * (4 + BRICK_VOLUME * 4)) {
+      throw new Error("truncated field snapshot");
+    }
+    const field = new Field(options);
+    let p = 8;
+    for (let n = 0; n < count; n++) {
+      const key = view.getUint32(p, true);
+      p += 4;
+      const b = new Int32Array(BRICK_VOLUME);
+      for (let i = 0; i < BRICK_VOLUME; i++, p += 4) b[i] = view.getInt32(p, true);
+      field.bricks.set(key, b);
+    }
+    return field;
+  }
+}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>oekaki3d M0 convergence</title>
+</head>
+<body>
+  <pre id="out">running...</pre>
+  <script type="module">
+    import { runSuite } from "/src/sim/suite.ts";
+    try {
+      const result = runSuite();
+      window.__M0 = { ok: true, result, userAgent: navigator.userAgent };
+    } catch (e) {
+      window.__M0 = { ok: false, error: String(e && e.stack || e) };
+    }
+    document.getElementById("out").textContent = JSON.stringify(window.__M0, null, 2);
+  </script>
+</body>
+</html>
