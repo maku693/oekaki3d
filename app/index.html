@@ -84,6 +84,12 @@
     }
     @media (min-width: 721px) {
       .row, .sliders { display: contents; }
+      /* A tall panel (details open, bench results) scrolls instead of running off screen. */
+      #panel {
+        max-height: calc(100vh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
+      }
     }
   </style>
   <script type="importmap">
@@ -142,7 +148,10 @@
       <summary>詳細と操作方法</summary>
       <p class="note" id="modeNote"></p>
       <div id="stats"></div>
-      <button id="bench">巻き戻しを計測（方式 B、約 30 秒）</button>
+      <div class="seg">
+        <button id="bench">巻き戻しを計測（方式 B、約 30 秒）</button>
+        <button id="benchCopy" hidden>結果をコピー</button>
+      </div>
       <div id="benchOut" class="bench"></div>
       <ul class="help">
         <li>表面をドラッグ：スカルプト</li>

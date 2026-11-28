@@ -451,6 +451,40 @@ function setMirror(on: boolean): void {
 }
 
 let benchRunning = false;
+/** Plain-text result of the last bench run, for the copy button. */
+let benchReport = "";
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Clipboard API blocked (e.g. inside a sandboxed frame): copy via a selection.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+}
+
+async function copyBench(): Promise<void> {
+  const button = $<HTMLButtonElement>("benchCopy");
+  const ok = await copyText(benchReport);
+  button.textContent = ok ? "コピーしました" : "コピーできませんでした（結果を長押しで選択）";
+  setTimeout(() => { button.textContent = "結果をコピー"; }, 2000);
+}
 
 /** Measures mode B rollback on this device; one case per task so the page stays responsive. */
 async function runBench(): Promise<void> {
@@ -459,6 +493,7 @@ async function runBench(): Promise<void> {
   const out = $("benchOut");
   const button = $<HTMLButtonElement>("bench");
   button.disabled = true;
+  $("benchCopy").hidden = true;
   const rows: BenchResult[] = [];
   const yieldToPage = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
   try {
@@ -470,6 +505,8 @@ async function runBench(): Promise<void> {
       await yieldToPage();
       rows.push(benchRollback(c, 3));
     }
+    benchReport = `${formatBench(rows)}\n\n端末: ${navigator.userAgent}\n計測: ${new Date().toISOString()}`;
+    $("benchCopy").hidden = false;
     out.textContent = `${formatBench(rows)}\n\n巻き戻し＝未確定の自分の操作を戻し、他人の操作を挟んで適用し直す 1 回分。未確定 6／18 は往復 100／300 ms 相当（1 フレーム 1 操作、1 操作 3 スタンプ）。`;
   } catch (e) {
     out.textContent = `計測に失敗: ${String(e)}`;
@@ -498,6 +535,7 @@ $("carve").addEventListener("click", () => setBrush("carve"));
 $("smooth").addEventListener("click", () => setBrush("smooth"));
 $("mirror").addEventListener("click", () => setMirror(!mirror));
 $("bench").addEventListener("click", () => void runBench());
+$("benchCopy").addEventListener("click", () => void copyBench());
 $("undo").addEventListener("click", undo);
 $("reset").addEventListener("click", reset);
 $<HTMLInputElement>("radius").addEventListener("input", (e) => setRadius(Number((e.target as HTMLInputElement).value)));

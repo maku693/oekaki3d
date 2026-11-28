@@ -138,6 +138,20 @@ try {
   check(table.split("\n").filter((l) => /ms/.test(l)).length === 12, "bench: all 12 cases reported");
   console.log(table);
   await shot("bench");
+  check(await page.evaluate<boolean>("!document.getElementById('benchCopy').hidden"), "bench: copy button shown after the run");
+  await page.evaluate("document.getElementById('benchCopy').click()");
+  await page.waitForFunction("document.getElementById('benchCopy').textContent !== '結果をコピー'", undefined, { timeout: 5_000 });
+  const copyLabel = await page.evaluate<string>("document.getElementById('benchCopy').textContent");
+  check(copyLabel === "コピーしました", `bench: copy reports success (${copyLabel})`);
+  // With details open and results shown, the desktop panel is taller than
+  // the window, so it must scroll rather than run off screen.
+  const scroll = await page.evaluate<{ fits: boolean; overflows: boolean; scrolled: number }>(`(() => {
+    const p = document.getElementById("panel");
+    const r = p.getBoundingClientRect();
+    p.scrollTop = 10000;
+    return { fits: r.bottom <= window.innerHeight, overflows: p.scrollHeight > p.clientHeight, scrolled: p.scrollTop };
+  })()`);
+  check(scroll.fits && scroll.overflows && scroll.scrolled > 0, `desktop: panel stays on screen and scrolls (${JSON.stringify(scroll)})`);
   // Phone-sized viewport with touch. Synthetic pointer events stand in for
   // fingers, since Playwright has no multi-touch API.
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

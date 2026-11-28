@@ -22,7 +22,8 @@ export interface BenchCase {
 export interface BenchResult extends BenchCase {
   /** Median time of the sync that rolls back, applies the foreign stroke and replays. */
   rollbackMs: number;
-  /** Median time to apply one pending op the first time (one frame's work without conflicts). */
+  /** Time to apply one pending op the first time (one frame's work without conflicts):
+   *  all pending ops timed together and divided, since Safari's clock ticks in 1 ms. */
   opMs: number;
   /** Memory held for rolling back the pending ops. */
   pendingBytes: number;
@@ -61,15 +62,16 @@ export function benchRollback(c: BenchCase, reps = 5): BenchResult {
   let pendingBytes = 0;
   for (let rep = 0; rep < reps; rep++) {
     const client = new SpeculativeClient({ author: "me", field: seedField(), seq: 1, send: () => {} });
+    const ops: Op[] = [];
     for (let i = 0; i < c.pending; i++) {
-      const op: Op = parseOp({
+      ops.push(parseOp({
         tool: c.tool, id: `me:${i}`, author: "me", sign: 1, strength: 384,
         radius: c.radius * SUB, stamps: pathStamps(c, i * c.stampsPerOp, c.stampsPerOp),
-      });
-      const t0 = performance.now();
-      client.submit(op);
-      perOp.push(performance.now() - t0);
+      }));
     }
+    const t1 = performance.now();
+    for (const op of ops) client.submit(op);
+    perOp.push((performance.now() - t1) / c.pending);
     pendingBytes = client.pendingBytes;
     // Someone else's stroke over the start of our path, sequenced first.
     const foreign = parseOp({ tool: "draw", id: "them:0", author: "them", sign: 1, strength: 384, radius: c.radius * SUB, stamps: pathStamps(c, 0, c.stampsPerOp) });
