@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { forEachVoxel } from "../src/core/brush.ts";
 import { MAX_RADIUS, SUB } from "../src/core/constants.ts";
-import { Field } from "../src/core/field.ts";
+import { brickCoords, brickKey, Field, type DeltaRecord } from "../src/core/field.ts";
 import { inverseOf, OpError, parseOp, type Op } from "../src/core/op.ts";
 import { Replica } from "../src/core/replica.ts";
 import { randomOp } from "../src/sim/gen.ts";
@@ -116,4 +116,41 @@ test("parseOp rejects malformed input", () => {
     { ...ok, id: "" },
   ];
   for (const input of bad) assert.throws(() => parseOp(input), OpError, JSON.stringify(input));
+});
+
+test("brickCoords inverts brickKey", () => {
+  for (const c of [[0, 0, 0], [-1, 5, -128], [127, -128, 3]] as const) {
+    assert.deepEqual(brickCoords(brickKey(c[0], c[1], c[2])), [...c]);
+  }
+});
+
+test("under a write clamp, subtracting the recorded change restores the field; the inverse op overshoots", () => {
+  const clamp = { clampOnWrite: { min: 0, max: 400_000 } };
+  const ops = sampleOps(11, 12);
+  const base = new Field(clamp);
+  for (const op of ops.slice(0, 6)) base.applyOp(op);
+  const before = base.hash();
+
+  // A strong carve, like the reported case: much of it hits the floor at 0.
+  const carve = { ...ops[6], id: "carve", sign: -1 as const, strength: 1024 };
+  const viaRecord = Field.deserialize(base.serialize(), clamp);
+  const record: DeltaRecord = new Map();
+  viaRecord.applyOp(carve, record);
+  viaRecord.applyRecord(record, -1);
+  assert.equal(viaRecord.hash(), before);
+
+  const viaInverse = Field.deserialize(base.serialize(), clamp);
+  viaInverse.applyOp(carve);
+  viaInverse.applyOp(inverseOf(carve, "carve~undo"));
+  assert.notEqual(viaInverse.hash(), before, "inverse op should overshoot where the carve hit the clamp");
+});
+
+test("without a clamp, the recorded change equals the op's own effect", () => {
+  const [op] = sampleOps(12, 1);
+  const f = new Field();
+  const record: DeltaRecord = new Map();
+  f.applyOp(op, record);
+  const fromRecord = new Field();
+  fromRecord.applyRecord(record, 1);
+  assert.equal(fromRecord.hash(), f.hash());
 });

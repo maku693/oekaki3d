@@ -72,8 +72,22 @@ try {
     await frames(3);
     const undone = await state();
     check(undone.history === 0, `${mode}: undo pops history`);
-    if (mode === "A") check(undone.hash === before.hash, "A: undo restores the field exactly");
-    else console.log(`info B: undo ${undone.hash === before.hash ? "restored the field exactly" : "did not restore the field exactly (expected where values hit the clamp)"}`);
+    check(undone.hash === before.hash, `${mode}: undo restores the field exactly`);
+
+    // Carve with a strong brush (the reported case for mode B), then undo.
+    await page.evaluate("document.getElementById('carve').click(); const s = document.getElementById('strength'); s.value = '1024'; s.dispatchEvent(new Event('input'))");
+    await page.mouse.move(520, 360);
+    await page.mouse.down();
+    await page.mouse.move(600, 330, { steps: 12 });
+    await frames(2);
+    await page.mouse.up();
+    await frames(3);
+    const carved = await state();
+    check(carved.hash !== undone.hash, `${mode}: carve changed the field`);
+    await page.evaluate("document.getElementById('undo').click()");
+    await frames(3);
+    check((await state()).hash === undone.hash, `${mode}: undo after a strong carve restores the field exactly`);
+    await page.evaluate("document.getElementById('add').click(); const s = document.getElementById('strength'); s.value = '384'; s.dispatchEvent(new Event('input'))");
   }
   // Phone-sized viewport with touch. Synthetic pointer events stand in for
   // fingers, since Playwright has no multi-touch API.

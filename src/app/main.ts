@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { opBounds } from "../core/brush.ts";
-import { BRICK_SHIFT, SUB } from "../core/constants.ts";
-import { brickKey, Field } from "../core/field.ts";
+import { BRICK, BRICK_SHIFT, SUB } from "../core/constants.ts";
+import { brickCoords, brickKey, Field, type DeltaRecord } from "../core/field.ts";
 import { inverseOf, parseOp, type Op, type Sign } from "../core/op.ts";
 import { brickSampler, fieldOptionsFor, ISO, type Sampler, type SyncMode } from "../sculpt/display.ts";
 import { affectedBricks, meshBrick } from "../sculpt/mesher.ts";
@@ -101,13 +101,24 @@ let strength = 384;
 const clientId = Math.random().toString(36).slice(2, 8);
 let opCounter = 0;
 
-/** Undo history: one entry per stroke, each a list of ops. */
-const history: Op[][] = [];
+/**
+ * Undo history, one entry per stroke. Mode A undoes with inverse ops, which
+ * cancel exactly and sync like any other op. Mode B clamps on write, so an
+ * inverse op can overshoot; there undo subtracts the change the stroke
+ * actually made, recorded per voxel.
+ */
+interface HistoryEntry {
+  ops: Op[];
+  record: DeltaRecord | null;
+}
+const history: HistoryEntry[] = [];
+const HISTORY_LIMIT = 100;
 
 interface Stroke {
   pointerId: number;
   startedAt: number;
   ops: Op[];
+  record: DeltaRecord | null;
   pending: number[];
   last: THREE.Vector3 | null;
 }
@@ -129,7 +140,14 @@ const sign = (): Sign => (altHeld ? (-baseSign as Sign) : baseSign);
 
 // ---------------------------------------------------------------- field edits
 
-function applyOp(op: Op): void {
+function markDirty(b: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }): void {
+  const a = affectedBricks(b);
+  for (let z = a.bz0; z <= a.bz1; z++)
+    for (let y = a.by0; y <= a.by1; y++)
+      for (let x = a.bx0; x <= a.bx1; x++) dirty.set(brickKey(x, y, z), [x, y, z]);
+}
+
+function applyOp(op: Op, record?: DeltaRecord): void {
   const b = opBounds(op);
   if (b === null) return;
   if (stroke !== null) {
@@ -141,13 +159,23 @@ function applyOp(op: Op): void {
         }
   }
   const t0 = performance.now();
-  field.applyOp(op);
+  field.applyOp(op, record);
   stats.maxApplyMs = Math.max(stats.maxApplyMs, performance.now() - t0);
   stats.opsApplied++;
-  const a = affectedBricks(b);
-  for (let z = a.bz0; z <= a.bz1; z++)
-    for (let y = a.by0; y <= a.by1; y++)
-      for (let x = a.bx0; x <= a.bx1; x++) dirty.set(brickKey(x, y, z), [x, y, z]);
+  markDirty(b);
+}
+
+/** Takes back a stroke's effect (undo, or a cancelled pinch). */
+function revert(entry: HistoryEntry, idSuffix: string): void {
+  if (entry.record === null) {
+    for (let i = entry.ops.length - 1; i >= 0; i--) applyOp(inverseOf(entry.ops[i], `${entry.ops[i].id}${idSuffix}`));
+    return;
+  }
+  field.applyRecord(entry.record, -1);
+  for (const key of entry.record.keys()) {
+    const [bx, by, bz] = brickCoords(key);
+    markDirty({ x0: bx * BRICK, y0: by * BRICK, z0: bz * BRICK, x1: bx * BRICK + BRICK - 1, y1: by * BRICK + BRICK - 1, z1: bz * BRICK + BRICK - 1 });
+  }
 }
 
 function newOp(fields: { sign: Sign; strength: number; radius: number; stamps: number[] }): Op {
@@ -195,9 +223,8 @@ function reset(): void {
 
 function undo(): void {
   if (stroke !== null) return;
-  const ops = history.pop();
-  if (ops === undefined) return;
-  for (let i = ops.length - 1; i >= 0; i--) applyOp(inverseOf(ops[i], `${ops[i].id}~undo`));
+  const entry = history.pop();
+  if (entry !== undefined) revert(entry, "~undo");
 }
 
 // ---------------------------------------------------------------- picking and strokes
@@ -246,13 +273,16 @@ function flushStroke(): void {
   const op = newOp({ sign: sign(), strength, radius: radius * SUB, stamps: stroke.pending });
   stroke.pending = [];
   stroke.ops.push(op);
-  applyOp(op);
+  applyOp(op, stroke.record ?? undefined);
 }
 
 function endStroke(): void {
   if (stroke === null) return;
   flushStroke();
-  if (stroke.ops.length > 0) history.push(stroke.ops);
+  if (stroke.ops.length > 0) {
+    history.push({ ops: stroke.ops, record: stroke.record });
+    if (history.length > HISTORY_LIMIT) history.shift();
+  }
   stroke = null;
   strokeBase.clear();
 }
@@ -260,10 +290,10 @@ function endStroke(): void {
 /** Takes back a stroke that was really the first finger of a pinch. */
 function cancelStroke(): void {
   if (stroke === null) return;
-  const ops = stroke.ops;
+  const entry = { ops: stroke.ops, record: stroke.record };
   stroke = null;
   strokeBase.clear();
-  for (let i = ops.length - 1; i >= 0; i--) applyOp(inverseOf(ops[i], `${ops[i].id}~cancel`));
+  revert(entry, "~cancel");
 }
 
 let hoverValue: number | null = null;
@@ -320,7 +350,7 @@ canvas.addEventListener("pointerdown", (e) => {
   const hit = pickWith(liveSampler(), ray);
   if (hit === null) { gesture = "orbit"; return; }
   gesture = "sculpt";
-  stroke = { pointerId: e.pointerId, startedAt: performance.now(), ops: [], pending: [], last: null };
+  stroke = { pointerId: e.pointerId, startedAt: performance.now(), ops: [], record: mode === "B" ? new Map() : null, pending: [], last: null };
   addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
   updateCursor(hit, ray);
 });

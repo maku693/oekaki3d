@@ -14,6 +14,21 @@ export function brickKey(bx: number, by: number, bz: number): number {
   return ((bx + BRICK_HALF) * BRICK_SPAN + (by + BRICK_HALF)) * BRICK_SPAN + (bz + BRICK_HALF);
 }
 
+/** Inverse of brickKey: [bx, by, bz]. */
+export function brickCoords(key: number): [number, number, number] {
+  const bz = (key % BRICK_SPAN) - BRICK_HALF;
+  const rest = Math.floor(key / BRICK_SPAN);
+  return [Math.floor(rest / BRICK_SPAN) - BRICK_HALF, (rest % BRICK_SPAN) - BRICK_HALF, bz];
+}
+
+/**
+ * The change an edit actually made, per voxel, keyed like Field.bricks.
+ * Under a write clamp this can be smaller than what the op asked for, so
+ * subtracting the record (not applying the inverse op) is what restores
+ * the previous state.
+ */
+export type DeltaRecord = Map<number, Int32Array>;
+
 function localIndex(x: number, y: number, z: number): number {
   return ((z & BRICK_MASK) << (2 * BRICK_SHIFT)) | ((y & BRICK_MASK) << BRICK_SHIFT) | (x & BRICK_MASK);
 }
@@ -51,7 +66,7 @@ export class Field {
     this.clampOnWrite = options.clampOnWrite;
   }
 
-  add(x: number, y: number, z: number, delta: number): void {
+  add(x: number, y: number, z: number, delta: number, record?: DeltaRecord): void {
     const key = brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT);
     let b = this.bricks.get(key);
     if (b === undefined) {
@@ -60,8 +75,17 @@ export class Field {
     }
     const i = localIndex(x, y, z);
     const c = this.clampOnWrite;
+    const before = b[i];
     // Int32Array stores wrap modulo 2^32.
-    b[i] = c === undefined ? b[i] + delta : Math.max(c.min, Math.min(c.max, b[i] + delta));
+    b[i] = c === undefined ? before + delta : Math.max(c.min, Math.min(c.max, before + delta));
+    if (record !== undefined && b[i] !== before) {
+      let r = record.get(key);
+      if (r === undefined) {
+        r = new Int32Array(BRICK_VOLUME);
+        record.set(key, r);
+      }
+      r[i] += b[i] - before;
+    }
   }
 
   get(x: number, y: number, z: number): number {
@@ -69,8 +93,26 @@ export class Field {
     return b === undefined ? 0 : b[localIndex(x, y, z)];
   }
 
-  applyOp(op: Op): void {
-    forEachVoxel(op, (x, y, z, d) => this.add(x, y, z, d));
+  /** Applies `op`; with `record`, also accumulates the change actually made. */
+  applyOp(op: Op, record?: DeltaRecord): void {
+    forEachVoxel(op, (x, y, z, d) => this.add(x, y, z, d, record));
+  }
+
+  /** Adds `scale` times a recorded change (scale -1 takes it back). */
+  applyRecord(record: DeltaRecord, scale: 1 | -1): void {
+    const c = this.clampOnWrite;
+    for (const [key, r] of record) {
+      let b = this.bricks.get(key);
+      if (b === undefined) {
+        b = new Int32Array(BRICK_VOLUME);
+        this.bricks.set(key, b);
+      }
+      for (let i = 0; i < BRICK_VOLUME; i++) {
+        if (r[i] === 0) continue;
+        const v = b[i] + scale * r[i];
+        b[i] = c === undefined ? v : Math.max(c.min, Math.min(c.max, v));
+      }
+    }
   }
 
   /** Bricks holding any non-zero voxel, sorted by key. An all-zero brick
