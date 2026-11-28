@@ -10,7 +10,8 @@
     "typecheck": "tsc -p .",
     "check:browser": "node scripts/browser-check.ts",
     "check:app": "node scripts/app-check.ts",
-    "build:artifact": "node scripts/build-artifact.ts"
+    "build:artifact": "node scripts/build-artifact.ts",
+    "bench": "node scripts/bench.ts"
   },
   "engines": {
     "node": ">=22.18"

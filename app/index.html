@@ -15,6 +15,7 @@
       --quiet: #9da2ab;
       --add: #8ab4f8;
       --carve: #f28b82;
+      --smooth: #81c995;
       --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
       --mono: ui-monospace, "SF Mono", Menlo, monospace;
       color-scheme: dark;
@@ -50,13 +51,16 @@
     button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--add); outline-offset: 2px; }
     button[aria-pressed="true"] { border-color: var(--add); color: var(--add); background: #263042; }
     #carve[aria-pressed="true"] { border-color: var(--carve); color: var(--carve); background: #3a2828; }
+    #smooth[aria-pressed="true"] { border-color: var(--smooth); color: var(--smooth); background: #26362b; }
+    button:disabled { opacity: 0.4; cursor: default; }
     .slider { display: grid; grid-template-columns: 2.5em 1fr 2.6em; align-items: center; gap: 8px; }
     .slider output { text-align: right; font: 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--quiet); }
     input[type=range] { width: 100%; margin: 0; }
     details summary { cursor: pointer; color: var(--quiet); font-size: 12px; }
     details[open] summary { margin-bottom: 6px; }
     .note { color: var(--quiet); font-size: 12px; margin: 0 0 8px; }
-    #stats { font: 11.5px/1.6 var(--mono); color: var(--quiet); white-space: pre; margin: 0 0 8px; overflow-x: auto; }
+    #stats, .bench { font: 11.5px/1.6 var(--mono); color: var(--quiet); white-space: pre; margin: 0 0 8px; overflow-x: auto; }
+    .bench { margin-top: 6px; user-select: text; -webkit-user-select: text; }
     .help { color: var(--quiet); font-size: 12px; margin: 0; padding-left: 1.1em; }
 
     @media (max-width: 720px) {
@@ -70,7 +74,8 @@
         border-radius: 14px 14px 0 0; border-width: 1px 0 0;
       }
       #panel h1, .group > .label { display: none; }
-      .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .row.brushes { grid-template-columns: 3fr 1fr; }
       .seg { gap: 4px; }
       button { min-height: 40px; padding: 4px 6px; }
       .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -102,17 +107,26 @@
         </div>
       </div>
       <div class="group">
-        <span class="label">ブラシ</span>
-        <div class="seg" role="group" aria-label="ブラシ">
-          <button id="add" aria-pressed="true">盛る</button>
-          <button id="carve" aria-pressed="false">削る</button>
-        </div>
-      </div>
-      <div class="group">
         <span class="label">履歴</span>
         <div class="seg">
           <button id="undo">戻す</button>
           <button id="reset">初期化</button>
+        </div>
+      </div>
+    </div>
+    <div class="row brushes">
+      <div class="group">
+        <span class="label">ブラシ</span>
+        <div class="seg" role="group" aria-label="ブラシ">
+          <button id="add" aria-pressed="true">盛る</button>
+          <button id="carve" aria-pressed="false">削る</button>
+          <button id="smooth" aria-pressed="false" title="方式 B のみ">なめらか</button>
+        </div>
+      </div>
+      <div class="group">
+        <span class="label">左右対称</span>
+        <div class="seg">
+          <button id="mirror" aria-pressed="false">ミラー</button>
         </div>
       </div>
     </div>
@@ -128,11 +142,15 @@
       <summary>詳細と操作方法</summary>
       <p class="note" id="modeNote"></p>
       <div id="stats"></div>
+      <button id="bench">巻き戻しを計測（方式 B、約 30 秒）</button>
+      <div id="benchOut" class="bench"></div>
       <ul class="help">
         <li>表面をドラッグ：スカルプト</li>
         <li>空中をドラッグ・右ドラッグ：回転</li>
         <li>2 本指：拡大・縮小と移動（ホイールでも拡大・縮小）</li>
         <li>Alt を押しながら：盛る・削るを反転</li>
+        <li>なめらか：周りの値に寄せる。方式 A では順番で結果が変わるため使えない</li>
+        <li>ミラー：x = 0 の面で左右対称に描く。面の近くは効果が重なり強くなる</li>
         <li>⌘Z / Ctrl+Z：戻す　[ ]：半径</li>
       </ul>
     </details>

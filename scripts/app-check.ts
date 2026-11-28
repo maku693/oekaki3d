@@ -88,7 +88,56 @@ try {
     await frames(3);
     check((await state()).hash === undone.hash, `${mode}: undo after a strong carve restores the field exactly`);
     await page.evaluate("document.getElementById('add').click(); const s = document.getElementById('strength'); s.value = '384'; s.dispatchEvent(new Event('input'))");
+
+    const drag = async (): Promise<void> => {
+      await page.mouse.move(520, 360);
+      await page.mouse.down();
+      await page.mouse.move(600, 330, { steps: 12 });
+      await frames(2);
+      await page.mouse.up();
+      await frames(3);
+    };
+    // Smoothing: mode B only (it reads current values).
+    const smoothDisabled = await page.evaluate<boolean>("document.getElementById('smooth').disabled");
+    check(smoothDisabled === (mode === "A"), `${mode}: smooth button ${mode === "A" ? "disabled" : "enabled"}`);
+    if (mode === "B") {
+      await page.evaluate("__oekaki.setBrush('carve')");
+      await drag(); // something rough to smooth
+      const rough = await state();
+      await page.evaluate("__oekaki.setBrush('smooth')");
+      await drag();
+      const smoothed = await state();
+      check(smoothed.hash !== rough.hash && smoothed.history === rough.history + 1, "B: smoothing stroke changed the field");
+      await shot("B-2-smooth");
+      await page.evaluate("document.getElementById('undo').click()");
+      await frames(3);
+      check((await state()).hash === rough.hash, "B: undo after smoothing restores the field exactly");
+      await page.evaluate("document.getElementById('undo').click(); __oekaki.setBrush('add')");
+      await frames(3);
+    }
+    // Mirror: a stroke off the centre line keeps the symmetric seed symmetric.
+    check(await page.evaluate<boolean>("__oekaki.symmetric()"), `${mode}: seed is symmetric`);
+    await page.evaluate("__oekaki.setMirror(true)");
+    await drag();
+    const mirrored = await state();
+    check(mirrored.hash !== undone.hash && await page.evaluate<boolean>("__oekaki.symmetric()"), `${mode}: mirrored stroke keeps the field symmetric`);
+    await shot(`${mode}-3-mirror`);
+    await page.evaluate("document.getElementById('undo').click(); __oekaki.setMirror(false)");
+    await frames(3);
+    await drag();
+    check(!(await page.evaluate<boolean>("__oekaki.symmetric()")), `${mode}: the same stroke without mirror breaks symmetry (the check can fail)`);
+    await page.evaluate("document.getElementById('undo').click()");
+    await frames(3);
   }
+
+  // The on-device rollback benchmark runs to completion.
+  await page.evaluate("document.getElementById('more').open = true; document.getElementById('bench').click()");
+  await page.waitForFunction("document.getElementById('benchOut').textContent.includes('巻き戻し＝')", undefined, { timeout: 180_000 });
+  const benchText = await page.evaluate<string>("document.getElementById('benchOut').textContent");
+  const table = benchText.split("\n\n")[0];
+  check(table.split("\n").filter((l) => /ms/.test(l)).length === 12, "bench: all 12 cases reported");
+  console.log(table);
+  await shot("bench");
   // Phone-sized viewport with touch. Synthetic pointer events stand in for
   // fingers, since Playwright has no multi-touch API.
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

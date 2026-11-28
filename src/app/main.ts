@@ -2,11 +2,13 @@ import * as THREE from "three";
 import { opBounds } from "../core/brush.ts";
 import { BRICK, BRICK_SHIFT, SUB } from "../core/constants.ts";
 import { brickCoords, brickKey, Field, packRecord, type DeltaRecord, type PackedRecord } from "../core/field.ts";
-import { inverseOf, parseOp, type Op, type Sign } from "../core/op.ts";
+import { mirrorStamps } from "../core/mirror.ts";
+import { inverseOf, parseOp, type Op, type Sign, type Tool } from "../core/op.ts";
 import { brickSampler, fieldOptionsFor, ISO, type Sampler, type SyncMode } from "../sculpt/display.ts";
 import { UndoHistory } from "../sculpt/history.ts";
 import { affectedBricks, meshBrick } from "../sculpt/mesher.ts";
 import { pick, type Hit } from "../sculpt/pick.ts";
+import { BENCH_CASES, benchRollback, formatBench, type BenchResult } from "../sim/bench.ts";
 
 // The sculptable canvas is a fixed cube of voxels [-64, 64) for M1.
 const CANVAS_HALF = 64;
@@ -44,6 +46,11 @@ const cursor = new THREE.Mesh(
 );
 cursor.visible = false;
 scene.add(cursor);
+/** Where the mirrored half of the stroke lands. */
+const mirrorCursor = cursor.clone();
+mirrorCursor.material = (cursor.material as THREE.MeshBasicMaterial).clone();
+(mirrorCursor.material as THREE.MeshBasicMaterial).opacity = 0.18;
+scene.add(mirrorCursor);
 
 // ---------------------------------------------------------------- camera
 
@@ -95,7 +102,9 @@ resize();
 
 let mode: SyncMode = "A";
 let field = new Field(fieldOptionsFor(mode));
-let baseSign: Sign = 1;
+type Brush = "add" | "carve" | "smooth";
+let brush: Brush = "add";
+let mirror = false;
 let altHeld = false;
 let radius = 8; // voxels
 let strength = 384;
@@ -127,7 +136,13 @@ const dirty = new Map<number, [number, number, number]>();
 
 const stats = { opsApplied: 0, frames: 0, lastReport: performance.now(), maxApplyMs: 0, maxMeshMs: 0 };
 
-const sign = (): Sign => (altHeld ? (-baseSign as Sign) : baseSign);
+/** Alt flips add and carve; smoothing has no opposite. */
+function sign(): Sign {
+  if (brush === "smooth") return 1;
+  const s: Sign = brush === "add" ? 1 : -1;
+  return altHeld ? (-s as Sign) : s;
+}
+const tool = (): Tool => (brush === "smooth" ? "smooth" : "draw");
 
 // ---------------------------------------------------------------- field edits
 
@@ -169,8 +184,8 @@ function revert(ops: readonly Op[], record: PackedRecord | null, idSuffix: strin
   }
 }
 
-function newOp(fields: { sign: Sign; strength: number; radius: number; stamps: number[] }): Op {
-  return parseOp({ tool: "draw", id: `${clientId}:${opCounter++}`, author: clientId, ...fields });
+function newOp(fields: { tool: Tool; sign: Sign; strength: number; radius: number; stamps: number[] }): Op {
+  return parseOp({ id: `${clientId}:${opCounter++}`, author: clientId, ...fields });
 }
 
 function remesh(): void {
@@ -209,7 +224,7 @@ function reset(): void {
   meshes.clear();
   dirty.clear();
   field = new Field(fieldOptionsFor(mode));
-  applyOp(newOp({ sign: 1, strength: 1024, radius: SEED_RADIUS * SUB, stamps: [0, 0, 0] }));
+  applyOp(newOp({ tool: "draw", sign: 1, strength: 1024, radius: SEED_RADIUS * SUB, stamps: [0, 0, 0] }));
 }
 
 function undo(): void {
@@ -261,7 +276,8 @@ function addStamps(s: Stroke, p: THREE.Vector3): void {
 
 function flushStroke(): void {
   if (stroke === null || stroke.pending.length === 0) return;
-  const op = newOp({ sign: sign(), strength, radius: radius * SUB, stamps: stroke.pending });
+  const stamps = mirror ? mirrorStamps(stroke.pending) : stroke.pending;
+  const op = newOp({ tool: tool(), sign: sign(), strength, radius: radius * SUB, stamps });
   stroke.pending = [];
   stroke.ops.push(op);
   applyOp(op, stroke.record ?? undefined);
@@ -286,13 +302,25 @@ function cancelStroke(): void {
 
 let hoverValue: number | null = null;
 
+const BRUSH_COLOR: Record<"add" | "carve" | "smooth", number> = { add: 0x8ab4f8, carve: 0xf28b82, smooth: 0x81c995 };
+
+function hideCursor(): void {
+  cursor.visible = false;
+  mirrorCursor.visible = false;
+}
+
 function updateCursor(hit: Hit | null, ray: THREE.Ray): void {
   cursor.visible = hit !== null;
+  mirrorCursor.visible = hit !== null && mirror;
   hoverValue = null;
   if (hit === null) return;
   cursor.position.set(hit.x, hit.y, hit.z);
   cursor.scale.setScalar(radius);
-  (cursor.material as THREE.MeshBasicMaterial).color.set(sign() > 0 ? 0x8ab4f8 : 0xf28b82);
+  mirrorCursor.position.set(-hit.x, hit.y, hit.z);
+  mirrorCursor.scale.setScalar(radius);
+  const color = BRUSH_COLOR[brush === "smooth" ? "smooth" : sign() > 0 ? "add" : "carve"];
+  (cursor.material as THREE.MeshBasicMaterial).color.set(color);
+  (mirrorCursor.material as THREE.MeshBasicMaterial).color.set(color);
   // Raw value a little below the surface, in units of ISO (surface = 1).
   const d = ray.direction;
   const inside = field.get(Math.round(hit.x + d.x * 2), Math.round(hit.y + d.y * 2), Math.round(hit.z + d.z * 2));
@@ -328,7 +356,7 @@ canvas.addEventListener("pointerdown", (e) => {
     }
     gesture = "pinch";
     pinchStart = pinchState();
-    cursor.visible = false;
+    hideCursor();
     return;
   }
   if (pointers.size > 2) return;
@@ -377,11 +405,11 @@ function release(e: PointerEvent): void {
   if (stroke !== null && e.pointerId === stroke.pointerId) endStroke();
   // Lifting one finger of a pinch should not turn into an orbit jump.
   gesture = pointers.size === 0 ? "idle" : gesture === "pinch" ? "idle" : gesture;
-  if (e.pointerType !== "mouse") cursor.visible = false;
+  if (e.pointerType !== "mouse") hideCursor();
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
-canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && stroke === null) cursor.visible = false; });
+canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && stroke === null) hideCursor(); });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -392,7 +420,7 @@ canvas.addEventListener("wheel", (e) => {
 
 const modeNotes: Record<SyncMode, string> = {
   A: "届く順番を問わず一致する。盛った回数ぶん内部に値が溜まり、削りにくくなる。",
-  B: "値を 0〜2×ISO に制限。削りやすいが、同時編集では全員が同じ順で適用する必要がある。",
+  B: "値を 0〜2×ISO に制限。削りやすく、なめらかも使える。同時編集では全員がサーバーの順で適用し、割り込まれたら自分の未確定分を巻き戻す。",
 };
 
 function setPressed(on: HTMLElement, off: HTMLElement): void {
@@ -404,12 +432,51 @@ function setMode(m: SyncMode): void {
   mode = m;
   if (m === "A") setPressed($("modeA"), $("modeB")); else setPressed($("modeB"), $("modeA"));
   $("modeNote").textContent = modeNotes[m];
+  // Smoothing reads current values, so mode A replicas would disagree.
+  $<HTMLButtonElement>("smooth").disabled = m === "A";
+  if (m === "A" && brush === "smooth") setBrush("add");
   reset();
 }
 
-function setSign(s: Sign): void {
-  baseSign = s;
-  if (s > 0) setPressed($("add"), $("carve")); else setPressed($("carve"), $("add"));
+function setBrush(b: Brush): void {
+  if (b === "smooth" && mode === "A") return;
+  brush = b;
+  for (const id of ["add", "carve", "smooth"] as const) $(id).setAttribute("aria-pressed", String(id === b));
+}
+
+function setMirror(on: boolean): void {
+  mirror = on;
+  $("mirror").setAttribute("aria-pressed", String(on));
+  if (!on) mirrorCursor.visible = false;
+}
+
+let benchRunning = false;
+
+/** Measures mode B rollback on this device; one case per task so the page stays responsive. */
+async function runBench(): Promise<void> {
+  if (benchRunning) return;
+  benchRunning = true;
+  const out = $("benchOut");
+  const button = $<HTMLButtonElement>("bench");
+  button.disabled = true;
+  const rows: BenchResult[] = [];
+  const yieldToPage = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
+  try {
+    out.textContent = "準備中…";
+    await yieldToPage();
+    benchRollback(BENCH_CASES[0], 2); // warm up the JIT
+    for (const [i, c] of BENCH_CASES.entries()) {
+      out.textContent = `${formatBench(rows)}\n計測中 ${i + 1}/${BENCH_CASES.length}…`;
+      await yieldToPage();
+      rows.push(benchRollback(c, 3));
+    }
+    out.textContent = `${formatBench(rows)}\n\n巻き戻し＝未確定の自分の操作を戻し、他人の操作を挟んで適用し直す 1 回分。未確定 6／18 は往復 100／300 ms 相当（1 フレーム 1 操作、1 操作 3 スタンプ）。`;
+  } catch (e) {
+    out.textContent = `計測に失敗: ${String(e)}`;
+  } finally {
+    button.disabled = false;
+    benchRunning = false;
+  }
 }
 
 function setRadius(r: number): void {
@@ -426,8 +493,11 @@ function setStrength(s: number): void {
 
 $("modeA").addEventListener("click", () => setMode("A"));
 $("modeB").addEventListener("click", () => setMode("B"));
-$("add").addEventListener("click", () => setSign(1));
-$("carve").addEventListener("click", () => setSign(-1));
+$("add").addEventListener("click", () => setBrush("add"));
+$("carve").addEventListener("click", () => setBrush("carve"));
+$("smooth").addEventListener("click", () => setBrush("smooth"));
+$("mirror").addEventListener("click", () => setMirror(!mirror));
+$("bench").addEventListener("click", () => void runBench());
 $("undo").addEventListener("click", undo);
 $("reset").addEventListener("click", reset);
 $<HTMLInputElement>("radius").addEventListener("input", (e) => setRadius(Number((e.target as HTMLInputElement).value)));
@@ -483,13 +553,23 @@ Object.assign(window, {
     valueAt: (x: number, y: number, z: number) => field.get(x, y, z),
     hash: () => field.hash(),
     setMode,
+    /** Whether the field is mirror-symmetric across x = 0 within the canvas. */
+    symmetric: () => {
+      for (let z = -CANVAS_HALF; z < CANVAS_HALF; z++)
+        for (let y = -CANVAS_HALF; y < CANVAS_HALF; y++)
+          for (let x = 1; x < CANVAS_HALF; x++) if (field.get(x, y, z) !== field.get(-x, y, z)) return false;
+      return true;
+    },
+    setBrush,
+    setMirror,
   },
 });
 
 // The details panel starts open where there is room for it.
 if (window.matchMedia("(min-width: 721px)").matches) $<HTMLDetailsElement>("more").open = true;
 
-setSign(1);
+setBrush("add");
+setMirror(false);
 setRadius(radius);
 setStrength(strength);
 setMode("A");

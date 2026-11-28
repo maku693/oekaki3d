@@ -107,6 +107,13 @@ export interface FieldOptions {
 export class Field {
   readonly bricks = new Map<number, Int32Array>();
   readonly clampOnWrite: WriteClamp | undefined;
+  // One-entry caches: consecutive voxels of a stamp mostly share a brick.
+  // Bricks are never removed from the map, so a cached brick stays valid.
+  private lastKey = -1;
+  private lastBrick: Int32Array = new Int32Array(0);
+  private lastRecord: DeltaRecord | undefined;
+  private lastRecordKey = -1;
+  private lastRecordBrick: Int32Array = new Int32Array(0);
 
   constructor(options: FieldOptions = {}) {
     this.clampOnWrite = options.clampOnWrite;
@@ -118,8 +125,13 @@ export class Field {
   }
 
   get(x: number, y: number, z: number): number {
-    const b = this.bricks.get(brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT));
-    return b === undefined ? 0 : b[localIndex(x, y, z)];
+    const key = brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT);
+    if (key === this.lastKey) return this.lastBrick[localIndex(x, y, z)];
+    const b = this.bricks.get(key);
+    if (b === undefined) return 0;
+    this.lastKey = key;
+    this.lastBrick = b;
+    return b[localIndex(x, y, z)];
   }
 
   /** Applies `op`; with `record`, also accumulates the change actually made. */
@@ -152,11 +164,14 @@ export class Field {
   }
 
   private brickFor(key: number): Int32Array {
+    if (key === this.lastKey) return this.lastBrick;
     let b = this.bricks.get(key);
     if (b === undefined) {
       b = new Int32Array(BRICK_VOLUME);
       this.bricks.set(key, b);
     }
+    this.lastKey = key;
+    this.lastBrick = b;
     return b;
   }
 
@@ -166,12 +181,17 @@ export class Field {
     // Int32Array stores wrap modulo 2^32.
     b[i] = c === undefined ? before + delta : Math.max(c.min, Math.min(c.max, before + delta));
     if (record !== undefined && b[i] !== before) {
-      let r = record.get(key);
-      if (r === undefined) {
-        r = new Int32Array(BRICK_VOLUME);
-        record.set(key, r);
+      if (record !== this.lastRecord || key !== this.lastRecordKey) {
+        let r = record.get(key);
+        if (r === undefined) {
+          r = new Int32Array(BRICK_VOLUME);
+          record.set(key, r);
+        }
+        this.lastRecord = record;
+        this.lastRecordKey = key;
+        this.lastRecordBrick = r;
       }
-      r[i] += b[i] - before;
+      this.lastRecordBrick[i] += b[i] - before;
     }
   }
 
