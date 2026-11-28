@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { forEachVoxel } from "../src/core/brush.ts";
 import { MAX_RADIUS, SUB } from "../src/core/constants.ts";
-import { brickCoords, brickKey, Field, type DeltaRecord } from "../src/core/field.ts";
+import { brickCoords, brickKey, Field, packedBytes, packRecord, type DeltaRecord } from "../src/core/field.ts";
 import { inverseOf, OpError, parseOp, type Op } from "../src/core/op.ts";
 import { Replica } from "../src/core/replica.ts";
 import { randomOp } from "../src/sim/gen.ts";
@@ -153,4 +153,37 @@ test("without a clamp, the recorded change equals the op's own effect", () => {
   const fromRecord = new Field();
   fromRecord.applyRecord(record, 1);
   assert.equal(fromRecord.hash(), f.hash());
+});
+
+test("a packed record takes back the same change as the full record, in less space for small strokes", () => {
+  const clamp = { clampOnWrite: { min: 0, max: 400_000 } };
+  const ops = sampleOps(13, 8);
+  const base = new Field(clamp);
+  for (const op of ops.slice(0, 5)) base.applyOp(op);
+  const before = base.hash();
+  let changed = 0;
+  for (const op of ops.slice(5)) {
+    const f = Field.deserialize(base.serialize(), clamp);
+    const record: DeltaRecord = new Map();
+    f.applyOp({ ...op, sign: -1 }, record);
+    const packed = packRecord(record);
+    // A carve over empty space changes nothing under the floor at 0.
+    if (record.size > 0) {
+      changed++;
+      assert.ok(packedBytes(packed) < record.size * 4096 * 4, "packing saves space");
+    }
+    f.applyPacked(packed, -1);
+    assert.equal(f.hash(), before);
+  }
+  assert.ok(changed > 0, "at least one carve should change the field");
+});
+
+test("packRecord keeps a mostly-changed brick whole", () => {
+  const record: DeltaRecord = new Map([[brickKey(0, 0, 0), new Int32Array(4096).fill(3)]]);
+  const [b] = packRecord(record);
+  assert.equal(b.index, null);
+  assert.equal(packedBytes([b]), 4096 * 4);
+  const f = new Field();
+  f.applyPacked([b], 1);
+  assert.equal(f.get(5, 6, 7), 3);
 });

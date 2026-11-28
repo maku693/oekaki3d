@@ -29,6 +29,50 @@ export function brickCoords(key: number): [number, number, number] {
  */
 export type DeltaRecord = Map<number, Int32Array>;
 
+/**
+ * A DeltaRecord packed for keeping in history. Each brick stores either
+ * just its changed voxels (index + delta, 6 bytes each) or, when that would
+ * be larger, the whole brick (16 KB).
+ */
+export interface PackedBrick {
+  readonly key: number;
+  /** Voxel indices within the brick, or null when `delta` is the whole brick. */
+  readonly index: Uint16Array | null;
+  readonly delta: Int32Array;
+}
+export type PackedRecord = readonly PackedBrick[];
+
+const SPARSE_LIMIT = Math.floor((BRICK_VOLUME * 4) / 6);
+
+export function packRecord(record: DeltaRecord): PackedRecord {
+  const out: PackedBrick[] = [];
+  for (const [key, r] of record) {
+    let n = 0;
+    for (let i = 0; i < BRICK_VOLUME; i++) if (r[i] !== 0) n++;
+    if (n === 0) continue;
+    if (n >= SPARSE_LIMIT) {
+      out.push({ key, index: null, delta: r.slice() });
+      continue;
+    }
+    const index = new Uint16Array(n);
+    const delta = new Int32Array(n);
+    for (let i = 0, j = 0; i < BRICK_VOLUME; i++) {
+      if (r[i] !== 0) {
+        index[j] = i;
+        delta[j++] = r[i];
+      }
+    }
+    out.push({ key, index, delta });
+  }
+  return out;
+}
+
+export function packedBytes(record: PackedRecord): number {
+  let bytes = 0;
+  for (const b of record) bytes += b.delta.byteLength + (b.index?.byteLength ?? 0);
+  return bytes;
+}
+
 function localIndex(x: number, y: number, z: number): number {
   return ((z & BRICK_MASK) << (2 * BRICK_SHIFT)) | ((y & BRICK_MASK) << BRICK_SHIFT) | (x & BRICK_MASK);
 }
@@ -100,19 +144,37 @@ export class Field {
 
   /** Adds `scale` times a recorded change (scale -1 takes it back). */
   applyRecord(record: DeltaRecord, scale: 1 | -1): void {
-    const c = this.clampOnWrite;
     for (const [key, r] of record) {
-      let b = this.bricks.get(key);
-      if (b === undefined) {
-        b = new Int32Array(BRICK_VOLUME);
-        this.bricks.set(key, b);
-      }
-      for (let i = 0; i < BRICK_VOLUME; i++) {
-        if (r[i] === 0) continue;
-        const v = b[i] + scale * r[i];
-        b[i] = c === undefined ? v : Math.max(c.min, Math.min(c.max, v));
+      const b = this.brickFor(key);
+      for (let i = 0; i < BRICK_VOLUME; i++) if (r[i] !== 0) this.addAt(b, i, scale * r[i]);
+    }
+  }
+
+  /** Same as applyRecord, for a packed record. */
+  applyPacked(record: PackedRecord, scale: 1 | -1): void {
+    for (const { key, index, delta } of record) {
+      const b = this.brickFor(key);
+      if (index === null) {
+        for (let i = 0; i < BRICK_VOLUME; i++) if (delta[i] !== 0) this.addAt(b, i, scale * delta[i]);
+      } else {
+        for (let j = 0; j < index.length; j++) this.addAt(b, index[j], scale * delta[j]);
       }
     }
+  }
+
+  private brickFor(key: number): Int32Array {
+    let b = this.bricks.get(key);
+    if (b === undefined) {
+      b = new Int32Array(BRICK_VOLUME);
+      this.bricks.set(key, b);
+    }
+    return b;
+  }
+
+  private addAt(b: Int32Array, i: number, delta: number): void {
+    const c = this.clampOnWrite;
+    const v = b[i] + delta;
+    b[i] = c === undefined ? v : Math.max(c.min, Math.min(c.max, v));
   }
 
   /** Bricks holding any non-zero voxel, sorted by key. An all-zero brick

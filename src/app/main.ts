@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { opBounds } from "../core/brush.ts";
 import { BRICK, BRICK_SHIFT, SUB } from "../core/constants.ts";
-import { brickCoords, brickKey, Field, type DeltaRecord } from "../core/field.ts";
+import { brickCoords, brickKey, Field, packRecord, type DeltaRecord, type PackedRecord } from "../core/field.ts";
 import { inverseOf, parseOp, type Op, type Sign } from "../core/op.ts";
 import { brickSampler, fieldOptionsFor, ISO, type Sampler, type SyncMode } from "../sculpt/display.ts";
+import { UndoHistory } from "../sculpt/history.ts";
 import { affectedBricks, meshBrick } from "../sculpt/mesher.ts";
 import { pick, type Hit } from "../sculpt/pick.ts";
 
@@ -101,18 +102,8 @@ let strength = 384;
 const clientId = Math.random().toString(36).slice(2, 8);
 let opCounter = 0;
 
-/**
- * Undo history, one entry per stroke. Mode A undoes with inverse ops, which
- * cancel exactly and sync like any other op. Mode B clamps on write, so an
- * inverse op can overshoot; there undo subtracts the change the stroke
- * actually made, recorded per voxel.
- */
-interface HistoryEntry {
-  ops: Op[];
-  record: DeltaRecord | null;
-}
-const history: HistoryEntry[] = [];
-const HISTORY_LIMIT = 100;
+/** Undo history: up to 100 strokes and 64 MB, oldest dropped first. */
+const history = new UndoHistory(100, 64 * 1024 * 1024);
 
 interface Stroke {
   pointerId: number;
@@ -166,13 +157,13 @@ function applyOp(op: Op, record?: DeltaRecord): void {
 }
 
 /** Takes back a stroke's effect (undo, or a cancelled pinch). */
-function revert(entry: HistoryEntry, idSuffix: string): void {
-  if (entry.record === null) {
-    for (let i = entry.ops.length - 1; i >= 0; i--) applyOp(inverseOf(entry.ops[i], `${entry.ops[i].id}${idSuffix}`));
+function revert(ops: readonly Op[], record: PackedRecord | null, idSuffix: string): void {
+  if (record === null) {
+    for (let i = ops.length - 1; i >= 0; i--) applyOp(inverseOf(ops[i], `${ops[i].id}${idSuffix}`));
     return;
   }
-  field.applyRecord(entry.record, -1);
-  for (const key of entry.record.keys()) {
+  field.applyPacked(record, -1);
+  for (const { key } of record) {
     const [bx, by, bz] = brickCoords(key);
     markDirty({ x0: bx * BRICK, y0: by * BRICK, z0: bz * BRICK, x1: bx * BRICK + BRICK - 1, y1: by * BRICK + BRICK - 1, z1: bz * BRICK + BRICK - 1 });
   }
@@ -210,7 +201,7 @@ function remesh(): void {
 function reset(): void {
   stroke = null;
   strokeBase.clear();
-  history.length = 0;
+  history.clear();
   for (const m of meshes.values()) {
     m.geometry.dispose();
     scene.remove(m);
@@ -224,7 +215,7 @@ function reset(): void {
 function undo(): void {
   if (stroke !== null) return;
   const entry = history.pop();
-  if (entry !== undefined) revert(entry, "~undo");
+  if (entry !== undefined) revert(entry.ops, entry.record, "~undo");
 }
 
 // ---------------------------------------------------------------- picking and strokes
@@ -279,10 +270,7 @@ function flushStroke(): void {
 function endStroke(): void {
   if (stroke === null) return;
   flushStroke();
-  if (stroke.ops.length > 0) {
-    history.push({ ops: stroke.ops, record: stroke.record });
-    if (history.length > HISTORY_LIMIT) history.shift();
-  }
+  if (stroke.ops.length > 0) history.push(stroke.ops, stroke.record === null ? null : packRecord(stroke.record));
   stroke = null;
   strokeBase.clear();
 }
@@ -290,10 +278,10 @@ function endStroke(): void {
 /** Takes back a stroke that was really the first finger of a pinch. */
 function cancelStroke(): void {
   if (stroke === null) return;
-  const entry = { ops: stroke.ops, record: stroke.record };
+  const { ops, record } = stroke;
   stroke = null;
   strokeBase.clear();
-  revert(entry, "~cancel");
+  revert(ops, record === null ? null : packRecord(record), "~cancel");
 }
 
 let hoverValue: number | null = null;
@@ -466,6 +454,7 @@ function reportStats(now: number): void {
     `三角形         ${tris.toLocaleString()}`,
     `確保ブリック   ${field.bricks.size}`,
     `操作数         ${stats.opsApplied}`,
+    `戻す履歴       ${history.length} 件 / ${(history.bytes / 1048576).toFixed(1)} MB`,
     `カーソル下の値 ${hoverValue === null ? "-" : `${hoverValue.toFixed(2)}（表面=1）`}`,
   ].join("\n");
   stats.frames = 0;
@@ -490,6 +479,7 @@ Object.assign(window, {
     meshCount: () => meshes.size,
     opsApplied: () => stats.opsApplied,
     historyLength: () => history.length,
+    historyBytes: () => history.bytes,
     valueAt: (x: number, y: number, z: number) => field.get(x, y, z),
     hash: () => field.hash(),
     setMode,
