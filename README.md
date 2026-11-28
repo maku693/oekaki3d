@@ -36,8 +36,11 @@ npm run typecheck
 
 npx playwright install chromium firefox webkit  # 初回のみ
 npm run check:browser # Node と 3 種のブラウザでハッシュを比較
-npm run check:app     # Chromium で試作を操作して、スカルプトと Undo を確認
+npm run check:app     # Chromium で試作を操作して、スカルプト・Undo・スマホのタッチ操作を確認
+npm run build:artifact # 試作を 1 枚のページ（dist/oekaki3d.html）にまとめる。three.js は jsDelivr から読む
 ```
+
+試作の操作：表面をドラッグするとスカルプト、空中をドラッグすると回転、2 本指で拡大・縮小と移動。2 本指の 1 本目が表面に触れて始まったストロークは、2 本目が 300 ms 以内に来れば取り消す。
 
 `check:browser` は、起動できないブラウザを理由付きでスキップする。1 つも起動できなければ失敗になる。
 

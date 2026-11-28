@@ -2,69 +2,140 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>oekaki3d M1</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>oekaki3d スカルプト試作</title>
   <style>
-    :root { color-scheme: dark; --panel: rgba(24, 26, 30, 0.88); --line: #3a3f47; --ink: #e8eaed; --quiet: #9aa0a6; --accent: #8ab4f8; }
-    html, body { margin: 0; height: 100%; background: #202226; color: var(--ink); font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
-    #view { position: fixed; inset: 0; touch-action: none; }
-    #panel { position: fixed; top: 12px; left: 12px; width: 236px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-    #panel h1 { font-size: 14px; margin: 0 0 8px; }
-    fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 10px; padding: 6px 8px 8px; }
-    legend { color: var(--quiet); padding: 0 4px; }
-    label { display: block; }
-    .row { display: flex; gap: 6px; }
-    .row button { flex: 1; }
-    button { background: #2d3139; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; }
-    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-    input[type=range] { width: 100%; }
-    #stats { font: 12px/1.6 ui-monospace, monospace; color: var(--quiet); white-space: pre; }
-    .help { color: var(--quiet); font-size: 12px; margin-top: 8px; }
-    .modeNote { color: var(--quiet); font-size: 12px; margin-top: 4px; }
+    /* Layout: full-bleed viewport; controls float as a side panel on wide
+       screens and dock as a bottom toolbar on phones. Single dark look. */
+    :root {
+      --ground: #1d1f23;
+      --panel: rgba(30, 32, 37, 0.92);
+      --line: #3a3e46;
+      --ink: #e8e9ec;
+      --quiet: #9da2ab;
+      --add: #8ab4f8;
+      --carve: #f28b82;
+      --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+      color-scheme: dark;
+    }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body { background: var(--ground); color: var(--ink); font: 13px/1.5 var(--sans); }
+    #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+    #panel {
+      position: fixed;
+      top: calc(12px + env(safe-area-inset-top, 0px));
+      left: calc(12px + env(safe-area-inset-left, 0px));
+      width: 248px;
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 12px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      backdrop-filter: blur(6px);
+    }
+    #panel h1 { font-size: 14px; font-weight: 600; margin: 0; }
+    .group { display: flex; flex-direction: column; gap: 4px; }
+    .label { color: var(--quiet); font-size: 12px; }
+    .seg { display: flex; gap: 6px; }
+    .seg button { flex: 1; }
+    button {
+      white-space: nowrap;
+      min-height: 32px; padding: 4px 8px;
+      background: #2b2e35; color: var(--ink);
+      border: 1px solid var(--line); border-radius: 7px;
+      font: inherit; cursor: pointer;
+    }
+    button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--add); outline-offset: 2px; }
+    button[aria-pressed="true"] { border-color: var(--add); color: var(--add); background: #263042; }
+    #carve[aria-pressed="true"] { border-color: var(--carve); color: var(--carve); background: #3a2828; }
+    .slider { display: grid; grid-template-columns: 2.5em 1fr 2.6em; align-items: center; gap: 8px; }
+    .slider output { text-align: right; font: 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--quiet); }
+    input[type=range] { width: 100%; margin: 0; }
+    details summary { cursor: pointer; color: var(--quiet); font-size: 12px; }
+    details[open] summary { margin-bottom: 6px; }
+    .note { color: var(--quiet); font-size: 12px; margin: 0 0 8px; }
+    #stats { font: 11.5px/1.6 var(--mono); color: var(--quiet); white-space: pre; margin: 0 0 8px; overflow-x: auto; }
+    .help { color: var(--quiet); font-size: 12px; margin: 0; padding-left: 1.1em; }
+
+    @media (max-width: 720px) {
+      #panel {
+        top: auto; left: 0; right: 0; bottom: 0; width: auto;
+        gap: 8px;
+        padding-top: 10px;
+        padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+        padding-left: max(16px, env(safe-area-inset-left, 0px));
+        padding-right: max(16px, env(safe-area-inset-right, 0px));
+        border-radius: 14px 14px 0 0; border-width: 1px 0 0;
+      }
+      #panel h1, .group > .label { display: none; }
+      .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+      .seg { gap: 4px; }
+      button { min-height: 40px; padding: 4px 6px; }
+      .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .slider { grid-template-columns: auto 1fr 2.2em; gap: 6px; }
+      #more { max-height: 40vh; overflow-y: auto; }
+    }
+    @media (min-width: 721px) {
+      .row, .sliders { display: contents; }
+    }
   </style>
   <script type="importmap">
     {
       "imports": {
-        "three": "/node_modules/three/build/three.module.js",
-        "three/addons/": "/node_modules/three/examples/jsm/"
+        "three": "/node_modules/three/build/three.module.js"
       }
     }
   </script>
 </head>
 <body>
-  <canvas id="view"></canvas>
+  <canvas id="view" aria-label="スカルプトの作業領域"></canvas>
   <div id="panel">
-    <h1>oekaki3d M1 試作</h1>
-    <fieldset>
-      <legend>同期方式（切り替えるとリセット）</legend>
-      <div class="row">
-        <button id="modeA" aria-pressed="true">A：純粋な加算</button>
-        <button id="modeB" aria-pressed="false">B：範囲制限</button>
+    <h1>oekaki3d スカルプト試作</h1>
+    <div class="row">
+      <div class="group">
+        <span class="label">同期方式（切り替えると初期化）</span>
+        <div class="seg" role="group" aria-label="同期方式">
+          <button id="modeA" aria-pressed="true">A 加算</button>
+          <button id="modeB" aria-pressed="false">B 制限</button>
+        </div>
       </div>
-      <div class="modeNote" id="modeNote"></div>
-    </fieldset>
-    <fieldset>
-      <legend>ブラシ</legend>
-      <div class="row">
-        <button id="add" aria-pressed="true">盛る</button>
-        <button id="carve" aria-pressed="false">削る</button>
+      <div class="group">
+        <span class="label">ブラシ</span>
+        <div class="seg" role="group" aria-label="ブラシ">
+          <button id="add" aria-pressed="true">盛る</button>
+          <button id="carve" aria-pressed="false">削る</button>
+        </div>
       </div>
-      <label>半径 <span id="radiusOut"></span>
-        <input id="radius" type="range" min="2" max="32" value="8"></label>
-      <label>強さ <span id="strengthOut"></span>
-        <input id="strength" type="range" min="32" max="1024" value="384"></label>
-    </fieldset>
-    <div class="row" style="margin-bottom: 10px">
-      <button id="undo">元に戻す</button>
-      <button id="reset">リセット</button>
+      <div class="group">
+        <span class="label">履歴</span>
+        <div class="seg">
+          <button id="undo">戻す</button>
+          <button id="reset">初期化</button>
+        </div>
+      </div>
     </div>
-    <div id="stats"></div>
-    <div class="help">
-      左ドラッグ（表面上）：スカルプト<br>
-      左ドラッグ（空中）・右ドラッグ：回転<br>
-      ホイール：ズーム／Alt 押しながら：盛る・削るを反転<br>
-      ⌘Z / Ctrl+Z：元に戻す／[ ]：半径
+    <div class="sliders">
+      <label class="slider" for="radius">半径
+        <input id="radius" type="range" min="2" max="32" value="8">
+        <output id="radiusOut" for="radius"></output></label>
+      <label class="slider" for="strength">強さ
+        <input id="strength" type="range" min="32" max="1024" value="384">
+        <output id="strengthOut" for="strength"></output></label>
     </div>
+    <details id="more">
+      <summary>詳細と操作方法</summary>
+      <p class="note" id="modeNote"></p>
+      <div id="stats"></div>
+      <ul class="help">
+        <li>表面をドラッグ：スカルプト</li>
+        <li>空中をドラッグ・右ドラッグ：回転</li>
+        <li>2 本指：拡大・縮小と移動（ホイールでも拡大・縮小）</li>
+        <li>Alt を押しながら：盛る・削るを反転</li>
+        <li>⌘Z / Ctrl+Z：戻す　[ ]：半径</li>
+      </ul>
+    </details>
   </div>
   <script type="module" src="/src/app/main.ts"></script>
 </body>

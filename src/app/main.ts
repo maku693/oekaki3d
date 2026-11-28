@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { opBounds } from "../core/brush.ts";
 import { BRICK_SHIFT, SUB } from "../core/constants.ts";
 import { brickKey, Field } from "../core/field.ts";
@@ -13,6 +12,8 @@ const CANVAS_HALF = 64;
 const PICK_MIN = -CANVAS_HALF;
 const PICK_MAX = CANVAS_HALF - 1;
 const SEED_RADIUS = 40; // voxels; the surface ends up at about 0.71x this
+/** A stroke this young is taken back when a second finger lands (pinch). */
+const PINCH_GRACE_MS = 300;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -22,18 +23,13 @@ const canvas = $<HTMLCanvasElement>("view");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x202226);
+scene.background = new THREE.Color(0x1d1f23);
 const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 2000);
-camera.position.set(0, 40, 150);
 scene.add(camera);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x404048, 1.2));
 const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
 keyLight.position.set(60, 80, 100);
 camera.add(keyLight);
-
-const controls = new OrbitControls(camera, canvas);
-controls.enableDamping = true;
-controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
 
 scene.add(new THREE.Box3Helper(
   new THREE.Box3(new THREE.Vector3(PICK_MIN, PICK_MIN, PICK_MIN), new THREE.Vector3(PICK_MAX, PICK_MAX, PICK_MAX)),
@@ -48,9 +44,47 @@ const cursor = new THREE.Mesh(
 cursor.visible = false;
 scene.add(cursor);
 
+// ---------------------------------------------------------------- camera
+
+/** Orbit camera: spherical coordinates around a target point. */
+const view = { target: new THREE.Vector3(), distance: 160, theta: 0, phi: 1.3 };
+
+function placeCamera(): void {
+  const s = Math.sin(view.phi);
+  camera.position.set(
+    view.target.x + view.distance * s * Math.sin(view.theta),
+    view.target.y + view.distance * Math.cos(view.phi),
+    view.target.z + view.distance * s * Math.cos(view.theta),
+  );
+  camera.lookAt(view.target);
+}
+
+function orbit(dx: number, dy: number): void {
+  view.theta -= dx * 0.008;
+  view.phi = Math.max(0.05, Math.min(Math.PI - 0.05, view.phi - dy * 0.008));
+}
+
+function zoom(factor: number): void {
+  view.distance = Math.max(30, Math.min(600, view.distance * factor));
+}
+
+function pan(dx: number, dy: number): void {
+  // One screen pixel at the target's depth, in world units.
+  const unit = (2 * view.distance * Math.tan((camera.fov * Math.PI) / 360)) / canvas.clientHeight;
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+  view.target.addScaledVector(right, -dx * unit).addScaledVector(up, dy * unit);
+}
+
+const BASE_FOV = 40; // degrees across the narrower side of the screen
+
 function resize(): void {
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
-  camera.aspect = window.innerWidth / window.innerHeight;
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  camera.aspect = canvas.clientWidth / canvas.clientHeight;
+  // On a portrait screen, widen the vertical angle so the narrow width
+  // still spans BASE_FOV and the model is not cropped at the sides.
+  const half = (BASE_FOV * Math.PI) / 360;
+  camera.fov = camera.aspect >= 1 ? BASE_FOV : (360 / Math.PI) * Math.atan(Math.tan(half) / camera.aspect);
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
@@ -72,6 +106,7 @@ const history: Op[][] = [];
 
 interface Stroke {
   pointerId: number;
+  startedAt: number;
   ops: Op[];
   pending: number[];
   last: THREE.Vector3 | null;
@@ -88,7 +123,7 @@ const strokeBase = new Map<number, Int32Array | null>();
 const meshes = new Map<number, THREE.Mesh>();
 const dirty = new Map<number, [number, number, number]>();
 
-const stats = { opsApplied: 0, applyMs: 0, meshMs: 0, frames: 0, lastReport: performance.now(), fps: 0, maxApplyMs: 0, maxMeshMs: 0 };
+const stats = { opsApplied: 0, frames: 0, lastReport: performance.now(), maxApplyMs: 0, maxMeshMs: 0 };
 
 const sign = (): Sign => (altHeld ? (-baseSign as Sign) : baseSign);
 
@@ -107,9 +142,7 @@ function applyOp(op: Op): void {
   }
   const t0 = performance.now();
   field.applyOp(op);
-  const dt = performance.now() - t0;
-  stats.applyMs += dt;
-  stats.maxApplyMs = Math.max(stats.maxApplyMs, dt);
+  stats.maxApplyMs = Math.max(stats.maxApplyMs, performance.now() - t0);
   stats.opsApplied++;
   const a = affectedBricks(b);
   for (let z = a.bz0; z <= a.bz1; z++)
@@ -143,9 +176,7 @@ function remesh(): void {
     meshes.set(key, mesh);
   }
   dirty.clear();
-  const dt = performance.now() - t0;
-  stats.meshMs += dt;
-  stats.maxMeshMs = Math.max(stats.maxMeshMs, dt);
+  stats.maxMeshMs = Math.max(stats.maxMeshMs, performance.now() - t0);
 }
 
 function reset(): void {
@@ -174,9 +205,9 @@ function undo(): void {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 
-function rayFor(e: PointerEvent): THREE.Ray {
+function rayAt(clientX: number, clientY: number): THREE.Ray {
   const r = canvas.getBoundingClientRect();
-  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   return raycaster.ray;
 }
@@ -224,7 +255,15 @@ function endStroke(): void {
   if (stroke.ops.length > 0) history.push(stroke.ops);
   stroke = null;
   strokeBase.clear();
-  controls.enabled = true;
+}
+
+/** Takes back a stroke that was really the first finger of a pinch. */
+function cancelStroke(): void {
+  if (stroke === null) return;
+  const ops = stroke.ops;
+  stroke = null;
+  strokeBase.clear();
+  for (let i = ops.length - 1; i >= 0; i--) applyOp(inverseOf(ops[i], `${ops[i].id}~cancel`));
 }
 
 let hoverValue: number | null = null;
@@ -242,35 +281,94 @@ function updateCursor(hit: Hit | null, ray: THREE.Ray): void {
   hoverValue = inside / ISO;
 }
 
-// Capture phase on window runs before OrbitControls' own listener on the
-// canvas: a press on the surface sculpts, a press in empty space orbits.
-window.addEventListener("pointerdown", (e) => {
-  if (e.target !== canvas || e.button !== 0 || stroke !== null) return;
-  const hit = pickWith(liveSampler(), rayFor(e));
-  if (hit === null) return;
-  controls.enabled = false;
-  canvas.setPointerCapture(e.pointerId);
-  stroke = { pointerId: e.pointerId, ops: [], pending: [], last: null };
+// ---------------------------------------------------------------- pointer input
+//
+// One finger or the left button: on the surface it sculpts, in empty space
+// it orbits. Right button orbits, middle button pans, the wheel zooms.
+// Two fingers pinch to zoom and drag to pan.
+
+type Gesture = "sculpt" | "orbit" | "pan" | "pinch" | "idle";
+const pointers = new Map<number, { x: number; y: number }>();
+let gesture: Gesture = "idle";
+let pinchStart = { distance: 0, x: 0, y: 0 };
+
+function pinchState(): { distance: number; x: number; y: number } {
+  const [a, b] = [...pointers.values()];
+  return { distance: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch {
+    // Not an active pointer (e.g. a synthetic event); capture is optional.
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    if (stroke !== null) {
+      if (performance.now() - stroke.startedAt < PINCH_GRACE_MS) cancelStroke(); else endStroke();
+    }
+    gesture = "pinch";
+    pinchStart = pinchState();
+    cursor.visible = false;
+    return;
+  }
+  if (pointers.size > 2) return;
+  if (e.button === 1) { gesture = "pan"; return; }
+  if (e.button === 2) { gesture = "orbit"; return; }
+  const ray = rayAt(e.clientX, e.clientY);
+  const hit = pickWith(liveSampler(), ray);
+  if (hit === null) { gesture = "orbit"; return; }
+  gesture = "sculpt";
+  stroke = { pointerId: e.pointerId, startedAt: performance.now(), ops: [], pending: [], last: null };
   addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
-}, { capture: true });
+  updateCursor(hit, ray);
+});
 
 canvas.addEventListener("pointermove", (e) => {
-  const ray = rayFor(e);
-  if (stroke !== null && e.pointerId === stroke.pointerId) {
+  const prev = pointers.get(e.pointerId);
+  if (prev === undefined) {
+    // Hover (mouse with no button down): show the brush.
+    if (e.pointerType === "mouse") {
+      const ray = rayAt(e.clientX, e.clientY);
+      updateCursor(pickWith(liveSampler(), ray), ray);
+    }
+    return;
+  }
+  const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture === "sculpt" && stroke !== null && e.pointerId === stroke.pointerId) {
+    const ray = rayAt(e.clientX, e.clientY);
     const hit = pickWith(strokeSampler(), ray);
     if (hit !== null) addStamps(stroke, new THREE.Vector3(hit.x, hit.y, hit.z));
     updateCursor(hit, ray);
-  } else if (stroke === null) {
-    updateCursor(pickWith(liveSampler(), ray), ray);
+  } else if (gesture === "orbit") {
+    orbit(dx, dy);
+  } else if (gesture === "pan") {
+    pan(dx, dy);
+  } else if (gesture === "pinch" && pointers.size === 2) {
+    const now = pinchState();
+    if (now.distance > 0 && pinchStart.distance > 0) zoom(pinchStart.distance / now.distance);
+    pan(now.x - pinchStart.x, now.y - pinchStart.y);
+    pinchStart = now;
   }
 });
 
-const finish = (e: PointerEvent): void => {
+function release(e: PointerEvent): void {
+  if (!pointers.delete(e.pointerId)) return;
   if (stroke !== null && e.pointerId === stroke.pointerId) endStroke();
-};
-canvas.addEventListener("pointerup", finish);
-canvas.addEventListener("pointercancel", finish);
-canvas.addEventListener("pointerleave", () => { if (stroke === null) cursor.visible = false; });
+  // Lifting one finger of a pinch should not turn into an orbit jump.
+  gesture = pointers.size === 0 ? "idle" : gesture === "pinch" ? "idle" : gesture;
+  if (e.pointerType !== "mouse") cursor.visible = false;
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && stroke === null) cursor.visible = false; });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  zoom(Math.exp(e.deltaY * 0.001));
+}, { passive: false });
 
 // ---------------------------------------------------------------- UI
 
@@ -299,7 +397,7 @@ function setSign(s: Sign): void {
 function setRadius(r: number): void {
   radius = Math.max(2, Math.min(32, r));
   $<HTMLInputElement>("radius").value = String(radius);
-  $("radiusOut").textContent = `${radius} ボクセル`;
+  $("radiusOut").textContent = String(radius);
   cursor.scale.setScalar(radius);
 }
 
@@ -329,11 +427,10 @@ window.addEventListener("blur", () => { altHeld = false; });
 function reportStats(now: number): void {
   const elapsed = now - stats.lastReport;
   if (elapsed < 500) return;
-  stats.fps = (stats.frames * 1000) / elapsed;
   let tris = 0;
   for (const m of meshes.values()) tris += (m.geometry.index?.count ?? 0) / 3;
   $("stats").textContent = [
-    `fps            ${stats.fps.toFixed(0)}`,
+    `fps            ${((stats.frames * 1000) / elapsed).toFixed(0)}`,
     `適用 最大      ${stats.maxApplyMs.toFixed(1)} ms`,
     `メッシュ 最大  ${stats.maxMeshMs.toFixed(1)} ms`,
     `三角形         ${tris.toLocaleString()}`,
@@ -350,7 +447,7 @@ function reportStats(now: number): void {
 function frame(now: number): void {
   flushStroke();
   remesh();
-  controls.update();
+  placeCamera();
   renderer.render(scene, camera);
   stats.frames++;
   reportStats(now);
@@ -369,8 +466,12 @@ Object.assign(window, {
   },
 });
 
+// The details panel starts open where there is room for it.
+if (window.matchMedia("(min-width: 721px)").matches) $<HTMLDetailsElement>("more").open = true;
+
 setSign(1);
 setRadius(radius);
 setStrength(strength);
 setMode("A");
+placeCamera();
 requestAnimationFrame(frame);

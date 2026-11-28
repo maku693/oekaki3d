@@ -9,7 +9,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p .",
     "check:browser": "node scripts/browser-check.ts",
-    "check:app": "node scripts/app-check.ts"
+    "check:app": "node scripts/app-check.ts",
+    "build:artifact": "node scripts/build-artifact.ts"
   },
   "engines": {
     "node": ">=22.18"
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/three": "0.187.0",
+    "esbuild": "0.28.2",
     "playwright": "1.63.0",
     "typescript": "5.9"
   },

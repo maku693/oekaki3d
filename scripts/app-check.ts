@@ -75,6 +75,52 @@ try {
     if (mode === "A") check(undone.hash === before.hash, "A: undo restores the field exactly");
     else console.log(`info B: undo ${undone.hash === before.hash ? "restored the field exactly" : "did not restore the field exactly (expected where values hit the clamp)"}`);
   }
+  // Phone-sized viewport with touch. Synthetic pointer events stand in for
+  // fingers, since Playwright has no multi-touch API.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  phone.on("pageerror", (e) => errors.push(e.message ?? String(e)));
+  await phone.goto(url);
+  await phone.waitForFunction("window.__oekaki && window.__oekaki.meshCount() > 0", undefined, { timeout: 30_000 });
+  const phoneFrames = (n: number): Promise<unknown> =>
+    phone.evaluate(`new Promise(r => { let i = 0; const f = () => ++i >= ${n} ? r() : requestAnimationFrame(f); requestAnimationFrame(f); })`);
+  const finger = (type: string, id: number, x: number, y: number): Promise<unknown> =>
+    phone.evaluate(`document.getElementById("view").dispatchEvent(new PointerEvent("${type}", { pointerId: ${id}, pointerType: "touch", isPrimary: ${id === 1}, button: 0, clientX: ${x}, clientY: ${y}, bubbles: true }))`);
+  const phoneState = (): Promise<{ history: number; hash: string }> =>
+    phone.evaluate("({ history: __oekaki.historyLength(), hash: __oekaki.hash() })");
+  await phoneFrames(3);
+  if (outDir) await phone.screenshot({ path: join(outDir, "phone-0.png") });
+
+  const p0 = await phoneState();
+  await finger("pointerdown", 1, 170, 400);
+  for (let i = 1; i <= 8; i++) { await finger("pointermove", 1, 170 + i * 6, 400 - i * 2); await phoneFrames(1); }
+  await finger("pointerup", 1, 218, 384);
+  await phoneFrames(3);
+  const p1 = await phoneState();
+  check(p1.history === 1 && p1.hash !== p0.hash, "phone: one-finger stroke on the surface sculpts");
+  if (outDir) await phone.screenshot({ path: join(outDir, "phone-1-stroke.png") });
+
+  // Run the pinch inside the page so the second finger lands one frame
+  // after the first, as it would on a real phone.
+  const pinch = await phone.evaluate<{ changedBeforePinch: boolean }>(`(async () => {
+    const view = document.getElementById("view");
+    const ev = (type, id, x, y) => view.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", isPrimary: id === 1, button: 0, clientX: x, clientY: y, bubbles: true }));
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const before = __oekaki.hash();
+    ev("pointerdown", 1, 190, 420);
+    ev("pointermove", 1, 196, 417);
+    await frame();
+    const changedBeforePinch = __oekaki.hash() !== before;
+    ev("pointerdown", 2, 240, 360);
+    ev("pointermove", 2, 260, 380);
+    ev("pointerup", 1, 196, 417);
+    ev("pointerup", 2, 260, 380);
+    return { changedBeforePinch };
+  })()`);
+  await phoneFrames(3);
+  const p2 = await phoneState();
+  check(pinch.changedBeforePinch, "phone: the first finger had already sculpted before the pinch began");
+  check(p2.history === 1 && p2.hash === p1.hash, `phone: a touch that becomes a pinch is taken back exactly (${JSON.stringify({ p1, p2 })})`);
+
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
 } finally {
   await browser.close();
