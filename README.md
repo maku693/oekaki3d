@@ -29,13 +29,15 @@
 Node 22.18 以上（TypeScript を型除去でそのまま実行する）。
 
 ```sh
-npm install           # 型検査用の typescript のみ
+npm install           # typescript と playwright（開発用のみ）
 npm test              # 収束テスト一式
 npm run typecheck
-npm run check:browser # Node と Playwright のブラウザでハッシュを比較
+
+npx playwright install chromium firefox webkit  # 初回のみ
+npm run check:browser # Node と 3 種のブラウザでハッシュを比較
 ```
 
-`check:browser` は、インストールされていない Playwright ブラウザをスキップする。
+`check:browser` は、起動できないブラウザを理由付きでスキップする。1 つも起動できなければ失敗になる。
 
 ## 構成
 

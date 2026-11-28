@@ -27,7 +27,7 @@
 - [x] 陰性対照：書き込み時にクランプすると必ず発散することを確認
 - [x] ゴールデンハッシュで意図しない変更を検出
 - [x] Node と Chromium で全ハッシュが一致
-- [ ] Firefox と WebKit で一致（`npx playwright install firefox webkit` のあと `npm run check:browser`）
+- [ ] Firefox と WebKit で一致（`npm install` と `npx playwright install chromium firefox webkit` のあと `npm run check:browser`）
 - [ ] 確認待ちの操作を抱えたままの再接続（任意。M2 に回してもよい）
 
 注意：Node と Chromium はどちらも V8 なので、別エンジンでの一致の証拠としては弱い。

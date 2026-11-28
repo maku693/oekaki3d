@@ -30,8 +30,9 @@ try {
     let browser;
     try {
       browser = await type.launch();
-    } catch {
-      console.log(`${type.name().padEnd(8)} SKIPPED (not installed)`);
+    } catch (e) {
+      const reason = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+      console.log(`${type.name().padEnd(8)} SKIPPED (${reason})`);
       continue;
     }
     try {
