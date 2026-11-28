@@ -4,11 +4,11 @@
 
 ## 現在地
 
-**M0（収束検証）を実装済み。** Node、Chromium、WebKit でハッシュの完全一致を確認した。Firefox での確認が残っており、これが終われば M0 完了。
+**M0（収束検証）完了。** JavaScript の主要 3 エンジン（V8、JavaScriptCore、SpiderMonkey）すべてで、ハッシュの完全一致を確認した。次は M1。
 
 | マイルストーン | 状態 |
 | --- | --- |
-| M0 収束検証 | 実装済み・Firefox での確認待ち |
+| M0 収束検証 | 完了 |
 | M1 一人でスカルプト | 未着手 |
 | M2 二人で同時編集 | 未着手 |
 | M3 永続化 | 未着手 |
@@ -28,9 +28,9 @@
 - [x] ゴールデンハッシュで意図しない変更を検出
 - [x] Node と Chromium（V8）で全ハッシュが一致
 - [x] WebKit（JavaScriptCore）で全ハッシュが一致：V8 以外のエンジンでの初の確認
-- [ ] Firefox（SpiderMonkey）で一致：手元で Playwright の Firefox が起動しなかった。入れ直すか、`node scripts/serve.ts` で配信して通常の Firefox で確認する
-- [ ] 確認待ちの操作を抱えたままの再接続（任意。M2 に回してもよい）
+- [x] Firefox 161（SpiderMonkey）で全ハッシュが一致：Playwright の Firefox は手元で起動しなかったため、`node scripts/serve.ts` で配信して通常の Firefox で確認した
 
+確認待ちの操作を抱えたままの再接続は、ネットワーク層を作る M2 に移した。
 
 ### M1 一人でスカルプト
 
@@ -43,7 +43,7 @@
 
 ### M2 二人で同時編集
 
-WebSocket のリレー、他人のカーソル表示、手元での先行適用。
+WebSocket のリレー、他人のカーソル表示、手元での先行適用。確認待ちの操作を抱えたままの再接続も扱う（M0 から移動）。
 
 ### M3 永続化
 
