@@ -17,7 +17,7 @@ export interface Snapshot {
 }
 
 /** Discrete-event scheduler; ties broken by insertion order. */
-class Scheduler {
+export class Scheduler {
   now = 0;
   private queue: Array<{ time: number; order: number; run: () => void }> = [];
   private counter = 0;
@@ -126,19 +126,33 @@ class Client {
   }
 }
 
-class Net {
+export class Net {
   private readonly sched: Scheduler;
   private readonly rng: Rng;
-  private readonly opts: NetworkOptions;
+  private readonly opts: Pick<NetworkOptions, "maxLatency" | "duplicateRate">;
+  /** Per link, the latest scheduled delivery time (for FIFO links). */
+  private readonly lastOnLink = new Map<string, number>();
 
-  constructor(sched: Scheduler, rng: Rng, opts: NetworkOptions) {
+  constructor(sched: Scheduler, rng: Rng, opts: Pick<NetworkOptions, "maxLatency" | "duplicateRate">) {
     this.sched = sched;
     this.rng = rng;
     this.opts = opts;
   }
 
-  send(deliver: () => void): void {
-    this.sched.after(randInt(this.rng, 1, this.opts.maxLatency), deliver);
+  /**
+   * Delivers after an independent random delay. With `fifoLink`, the first
+   * copy is never delivered before earlier messages on the same link (like
+   * one TCP connection); a duplicate (a resend after reconnecting) still
+   * arrives at any time.
+   */
+  send(deliver: () => void, fifoLink?: string): void {
+    let delay = randInt(this.rng, 1, this.opts.maxLatency);
+    if (fifoLink !== undefined) {
+      const at = Math.max(this.sched.now + delay, this.lastOnLink.get(fifoLink) ?? 0);
+      this.lastOnLink.set(fifoLink, at);
+      delay = at - this.sched.now;
+    }
+    this.sched.after(delay, deliver);
     if (this.rng() < this.opts.duplicateRate) {
       this.sched.after(randInt(this.rng, 1, this.opts.maxLatency * 2), deliver);
     }

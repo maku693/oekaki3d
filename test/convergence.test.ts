@@ -37,4 +37,4 @@ test("golden hashes: results are stable across runs, versions and engines", () =
   assert.deepEqual(r, GOLDEN);
 });
 
-const GOLDEN = { permutation: { 1: "40283a04ec7545d4" }, network: { 1: "e56eb915076e9f7d" } };
+const GOLDEN = { permutation: { 1: "40283a04ec7545d4" }, network: { 1: "e56eb915076e9f7d" }, sequenced: { 1: "1dd7b7c2e47a2344" } };

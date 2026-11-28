@@ -2,7 +2,7 @@ import type { FieldOptions } from "../core/field.ts";
 import { Field } from "../core/field.ts";
 import type { Op } from "../core/op.ts";
 import { Replica } from "../core/replica.ts";
-import { randomOp } from "./gen.ts";
+import { randomOp, randomStroke, type ToolMix } from "./gen.ts";
 import { mulberry32, randInt, shuffled } from "./rng.ts";
 
 export interface PermutationOptions {
@@ -11,6 +11,8 @@ export interface PermutationOptions {
   /** Probability that each delivery is followed by a duplicate later on. */
   duplicateRate: number;
   field?: FieldOptions;
+  /** Also generate smooth and mirrored strokes (default: draw only, as in M0). */
+  mix?: ToolMix;
 }
 
 export const DEFAULT_PERMUTATION: PermutationOptions = { ops: 120, replicas: 4, duplicateRate: 0.2 };
@@ -24,7 +26,10 @@ export interface PermutationResult {
 export function runPermutation(seed: number, opts: PermutationOptions = DEFAULT_PERMUTATION): PermutationResult {
   const rng = mulberry32(seed);
   const ops: Op[] = [];
-  for (let i = 0; i < opts.ops; i++) ops.push(randomOp(rng, `op${i}`, `user${i % 4}`));
+  for (let i = 0; i < opts.ops; i++) {
+    const id = `op${i}`, author = `user${i % 4}`;
+    ops.push(opts.mix === undefined ? randomOp(rng, id, author) : randomStroke(rng, id, author, opts.mix));
+  }
 
   const hashes: string[] = [];
   for (let r = 0; r < opts.replicas; r++) {

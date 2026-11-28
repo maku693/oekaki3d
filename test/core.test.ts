@@ -16,7 +16,7 @@ function sampleOps(seed: number, n: number): Op[] {
 }
 
 test("a single stamp touches voxels symmetrically around an on-grid centre", () => {
-  const op = parseOp({ id: "a", author: "u", sign: 1, strength: 10, radius: 3 * SUB, stamps: [0, 0, 0] });
+  const op = parseOp({ tool: "draw", id: "a", author: "u", sign: 1, strength: 10, radius: 3 * SUB, stamps: [0, 0, 0] });
   const seen = new Map<string, number>();
   forEachVoxel(op, (x, y, z, d) => seen.set(`${x},${y},${z}`, d));
   assert.ok(seen.get("0,0,0")! > 0);
@@ -101,8 +101,9 @@ test("negative and positive coordinates map to distinct bricks", () => {
 });
 
 test("parseOp rejects malformed input", () => {
-  const ok = { id: "a", author: "u", sign: 1, strength: 10, radius: SUB, stamps: [0, 0, 0] };
+  const ok = { id: "a", author: "u", tool: "draw", sign: 1, strength: 10, radius: SUB, stamps: [0, 0, 0] };
   assert.doesNotThrow(() => parseOp(ok));
+  assert.doesNotThrow(() => parseOp({ ...ok, tool: "smooth" }));
   const bad: unknown[] = [
     null,
     { ...ok, sign: 0 },
@@ -114,6 +115,9 @@ test("parseOp rejects malformed input", () => {
     { ...ok, stamps: [0, 0, 0.5] },
     { ...ok, stamps: [0, 0, 1e12] },
     { ...ok, id: "" },
+    { ...ok, tool: undefined },
+    { ...ok, tool: "pinch" },
+    { ...ok, tool: "smooth", sign: -1 },
   ];
   for (const input of bad) assert.throws(() => parseOp(input), OpError, JSON.stringify(input));
 });

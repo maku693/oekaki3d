@@ -1,11 +1,13 @@
 import {
+  BRICK,
   BRICK_HALF,
   BRICK_MASK,
   BRICK_SHIFT,
   BRICK_VOLUME,
 } from "./constants.ts";
-import { forEachVoxel } from "./brush.ts";
+import { forEachVoxel, type VoxelBounds } from "./brush.ts";
 import type { Op } from "./op.ts";
+import { smoothOp } from "./smooth.ts";
 
 const BRICK_SPAN = 2 * BRICK_HALF;
 const SNAPSHOT_MAGIC = 0x31564b4f; // "OKV1" little-endian
@@ -112,24 +114,7 @@ export class Field {
 
   add(x: number, y: number, z: number, delta: number, record?: DeltaRecord): void {
     const key = brickKey(x >> BRICK_SHIFT, y >> BRICK_SHIFT, z >> BRICK_SHIFT);
-    let b = this.bricks.get(key);
-    if (b === undefined) {
-      b = new Int32Array(BRICK_VOLUME);
-      this.bricks.set(key, b);
-    }
-    const i = localIndex(x, y, z);
-    const c = this.clampOnWrite;
-    const before = b[i];
-    // Int32Array stores wrap modulo 2^32.
-    b[i] = c === undefined ? before + delta : Math.max(c.min, Math.min(c.max, before + delta));
-    if (record !== undefined && b[i] !== before) {
-      let r = record.get(key);
-      if (r === undefined) {
-        r = new Int32Array(BRICK_VOLUME);
-        record.set(key, r);
-      }
-      r[i] += b[i] - before;
-    }
+    this.addAt(key, this.brickFor(key), localIndex(x, y, z), delta, record);
   }
 
   get(x: number, y: number, z: number): number {
@@ -139,25 +124,29 @@ export class Field {
 
   /** Applies `op`; with `record`, also accumulates the change actually made. */
   applyOp(op: Op, record?: DeltaRecord): void {
-    forEachVoxel(op, (x, y, z, d) => this.add(x, y, z, d, record));
+    if (op.tool === "smooth") smoothOp(this, op, record);
+    else forEachVoxel(op, (x, y, z, d) => this.add(x, y, z, d, record));
   }
 
-  /** Adds `scale` times a recorded change (scale -1 takes it back). */
-  applyRecord(record: DeltaRecord, scale: 1 | -1): void {
+  /**
+   * Adds `scale` times a recorded change (scale -1 takes it back). With
+   * `out`, also accumulates the change this actually made.
+   */
+  applyRecord(record: DeltaRecord, scale: 1 | -1, out?: DeltaRecord): void {
     for (const [key, r] of record) {
       const b = this.brickFor(key);
-      for (let i = 0; i < BRICK_VOLUME; i++) if (r[i] !== 0) this.addAt(b, i, scale * r[i]);
+      for (let i = 0; i < BRICK_VOLUME; i++) if (r[i] !== 0) this.addAt(key, b, i, scale * r[i], out);
     }
   }
 
   /** Same as applyRecord, for a packed record. */
-  applyPacked(record: PackedRecord, scale: 1 | -1): void {
+  applyPacked(record: PackedRecord, scale: 1 | -1, out?: DeltaRecord): void {
     for (const { key, index, delta } of record) {
       const b = this.brickFor(key);
       if (index === null) {
-        for (let i = 0; i < BRICK_VOLUME; i++) if (delta[i] !== 0) this.addAt(b, i, scale * delta[i]);
+        for (let i = 0; i < BRICK_VOLUME; i++) if (delta[i] !== 0) this.addAt(key, b, i, scale * delta[i], out);
       } else {
-        for (let j = 0; j < index.length; j++) this.addAt(b, index[j], scale * delta[j]);
+        for (let j = 0; j < index.length; j++) this.addAt(key, b, index[j], scale * delta[j], out);
       }
     }
   }
@@ -171,10 +160,19 @@ export class Field {
     return b;
   }
 
-  private addAt(b: Int32Array, i: number, delta: number): void {
+  private addAt(key: number, b: Int32Array, i: number, delta: number, record: DeltaRecord | undefined): void {
     const c = this.clampOnWrite;
-    const v = b[i] + delta;
-    b[i] = c === undefined ? v : Math.max(c.min, Math.min(c.max, v));
+    const before = b[i];
+    // Int32Array stores wrap modulo 2^32.
+    b[i] = c === undefined ? before + delta : Math.max(c.min, Math.min(c.max, before + delta));
+    if (record !== undefined && b[i] !== before) {
+      let r = record.get(key);
+      if (r === undefined) {
+        r = new Int32Array(BRICK_VOLUME);
+        record.set(key, r);
+      }
+      r[i] += b[i] - before;
+    }
   }
 
   /** Bricks holding any non-zero voxel, sorted by key. An all-zero brick
@@ -241,4 +239,44 @@ export class Field {
     }
     return field;
   }
+}
+
+/** Voxel bounds covering whole bricks with these keys, or null if none. */
+export function brickBounds(keys: Iterable<number>): VoxelBounds | null {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity;
+  let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const key of keys) {
+    const [bx, by, bz] = brickCoords(key);
+    x0 = Math.min(x0, bx * BRICK); y0 = Math.min(y0, by * BRICK); z0 = Math.min(z0, bz * BRICK);
+    x1 = Math.max(x1, bx * BRICK + BRICK - 1); y1 = Math.max(y1, by * BRICK + BRICK - 1); z1 = Math.max(z1, bz * BRICK + BRICK - 1);
+  }
+  return x0 > x1 ? null : { x0, y0, z0, x1, y1, z1 };
+}
+
+/** Per-voxel sum of several records (packed or not), as one record. */
+export function mergeRecords(records: ReadonlyArray<DeltaRecord | PackedRecord>): DeltaRecord {
+  const out: DeltaRecord = new Map();
+  const target = (key: number): Int32Array => {
+    let r = out.get(key);
+    if (r === undefined) {
+      r = new Int32Array(BRICK_VOLUME);
+      out.set(key, r);
+    }
+    return r;
+  };
+  for (const rec of records) {
+    if (rec instanceof Map) {
+      for (const [key, r] of rec) {
+        const t = target(key);
+        for (let i = 0; i < BRICK_VOLUME; i++) t[i] += r[i];
+      }
+    } else {
+      for (const { key, index, delta } of rec) {
+        const t = target(key);
+        if (index === null) for (let i = 0; i < BRICK_VOLUME; i++) t[i] += delta[i];
+        else for (let j = 0; j < index.length; j++) t[index[j]] += delta[j];
+      }
+    }
+  }
+  return out;
 }

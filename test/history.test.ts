@@ -4,7 +4,7 @@ import { brickKey, packRecord } from "../src/core/field.ts";
 import { parseOp } from "../src/core/op.ts";
 import { UndoHistory } from "../src/sculpt/history.ts";
 
-const op = (id: string) => parseOp({ id, author: "t", sign: 1, strength: 10, radius: 256, stamps: [0, 0, 0] });
+const op = (id: string) => parseOp({ tool: "draw", id, author: "t", sign: 1, strength: 10, radius: 256, stamps: [0, 0, 0] });
 /** A packed record holding one whole brick: 16 KB. */
 const wholeBrick = () => packRecord(new Map([[brickKey(0, 0, 0), new Int32Array(4096).fill(1)]]));
 

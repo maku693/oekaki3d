@@ -12,7 +12,7 @@ import { pick } from "../src/sculpt/pick.ts";
 // at t = 0.5, i.e. at radius * sqrt(0.5).
 const R = 40;
 const EXPECTED_RADIUS = R * Math.SQRT1_2;
-const sphere = parseOp({ id: "s", author: "t", sign: 1, strength: 1024, radius: R * SUB, stamps: [0, 0, 0] });
+const sphere = parseOp({ tool: "draw", id: "s", author: "t", sign: 1, strength: 1024, radius: R * SUB, stamps: [0, 0, 0] });
 
 function sphereField(): Field {
   const f = new Field();
@@ -84,7 +84,7 @@ test("picking hits the sphere surface along an axis and misses beside it", () =>
 
 test("mode B caps values, so one carve pass removes thick material; mode A does not", () => {
   const center = (f: Field): number => f.get(0, 0, 0);
-  const carve = parseOp({ id: "c", author: "t", sign: -1, strength: 1024, radius: R * SUB, stamps: [0, 0, 0] });
+  const carve = parseOp({ tool: "draw", id: "c", author: "t", sign: -1, strength: 1024, radius: R * SUB, stamps: [0, 0, 0] });
   for (const mode of ["A", "B"] as const) {
     const f = new Field(fieldOptionsFor(mode));
     for (let i = 0; i < 5; i++) f.applyOp({ ...sphere, id: `s${i}` });
@@ -112,7 +112,7 @@ test("remeshing only the affected bricks matches a full remesh", () => {
   // plus a couple across brick borders, both signs.
   const strokes = [[20, 0, 20, 1], [-21, 0, 19, -1], [15.5, 0, 24, 1], [-16, 16, 17.5, -1]];
   for (const [i, [x, y, z, sign]] of strokes.entries()) {
-    const op = parseOp({ id: `e${i}`, author: "t", sign, strength: 1024, radius: 3 * SUB, stamps: [x * SUB, y * SUB, z * SUB] });
+    const op = parseOp({ tool: "draw", id: `e${i}`, author: "t", sign, strength: 1024, radius: 3 * SUB, stamps: [x * SUB, y * SUB, z * SUB] });
     f.applyOp(op);
     meshRange(affectedBricks(opBounds(op)!), meshes);
   }

@@ -170,7 +170,7 @@ function revert(ops: readonly Op[], record: PackedRecord | null, idSuffix: strin
 }
 
 function newOp(fields: { sign: Sign; strength: number; radius: number; stamps: number[] }): Op {
-  return parseOp({ id: `${clientId}:${opCounter++}`, author: clientId, ...fields });
+  return parseOp({ tool: "draw", id: `${clientId}:${opCounter++}`, author: clientId, ...fields });
 }
 
 function remesh(): void {
