@@ -4,11 +4,11 @@
 
 ## 現在地
 
-**M0（収束検証）を実装済み。** Node と Chromium ではハッシュの完全一致を確認した。Firefox と Safari（WebKit）での確認が残っており、これが終われば M0 完了。
+**M0（収束検証）を実装済み。** Node、Chromium、WebKit でハッシュの完全一致を確認した。Firefox での確認が残っており、これが終われば M0 完了。
 
 | マイルストーン | 状態 |
 | --- | --- |
-| M0 収束検証 | 実装済み・別エンジンでの確認待ち |
+| M0 収束検証 | 実装済み・Firefox での確認待ち |
 | M1 一人でスカルプト | 未着手 |
 | M2 二人で同時編集 | 未着手 |
 | M3 永続化 | 未着手 |
@@ -26,11 +26,11 @@
 - [x] リレーの模擬で収束（遅延による順序入れ替え、重複、Undo、スナップショットからの途中参加）
 - [x] 陰性対照：書き込み時にクランプすると必ず発散することを確認
 - [x] ゴールデンハッシュで意図しない変更を検出
-- [x] Node と Chromium で全ハッシュが一致
-- [ ] Firefox と WebKit で一致（`npm install` と `npx playwright install chromium firefox webkit` のあと `npm run check:browser`）
+- [x] Node と Chromium（V8）で全ハッシュが一致
+- [x] WebKit（JavaScriptCore）で全ハッシュが一致：V8 以外のエンジンでの初の確認
+- [ ] Firefox（SpiderMonkey）で一致：手元で Playwright の Firefox が起動しなかった。入れ直すか、`node scripts/serve.ts` で配信して通常の Firefox で確認する
 - [ ] 確認待ちの操作を抱えたままの再接続（任意。M2 に回してもよい）
 
-注意：Node と Chromium はどちらも V8 なので、別エンジンでの一致の証拠としては弱い。
 
 ### M1 一人でスカルプト
 
